@@ -65,7 +65,7 @@ A minted VEX is grounded when its run has `ScannerRun.repoName` and
 run for the same repository is used. A grounded mint is an `Artifact` of type `vex` with the
 run's `scannerRunUuid`, which the TEA projection picks up. An ungrounded VEX is stored with
 `OpenVex.grounded = false` and never reaches TEA; publish it by hand with
-`vulnetix tea publish`.
+`vulnesis tea publish`.
 
 ## Tests
 
