@@ -20,7 +20,7 @@ workflows:
         - 'anchore/scan-action@v7.4.2'
         - 'aquasecurity/trivy-action@v0.36.0'
         - 'astral-sh/setup-uv@v10.3.3'
-        - 'google/osv-scanner-action@v2.7.0'
+        - 'google/osv-scanner-action@v2.7.1'
     '.github/workflows/vulnesis.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
@@ -119,9 +119,9 @@ dependencies:
         commit: 'sha1-68559e99cc807c1eb7e9238fd43a15bba460eec2'
         owner_id: 115962839
         repo_id: 846733598
-    'google/osv-scanner-action@v2.7.0':
-        ref: 'v2.7.0'
-        commit: 'sha1-b1d267aea5211fa648d9d442fa64b90dbdcbdd36'
+    'google/osv-scanner-action@v2.7.1':
+        ref: 'v2.7.1'
+        commit: 'sha1-32d3cd482bdadfb38b186c0ad1b031902d55d932'
         owner_id: 1342004
         repo_id: 736073144
     'sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532':
