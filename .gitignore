@@ -18,3 +18,9 @@ go.work.sum
 .idea/
 .vscode/
 .DS_Store
+
+# Vulnesis scan output and credentials
+.vulnesis/*
+!.vulnesis/workflow.yaml
+!.vulnesis/memory.yaml
+!.vulnesis/sbom.cdx.json
