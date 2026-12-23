@@ -37,3 +37,17 @@ func actionVersion(ecosystem, ref string) string {
 	}
 	return v + strings.Repeat(".999999999", 2-dots)
 }
+
+// namesTag returns the affected row that names a moving tag itself, as the advisory of
+// reviewdog/action-setup does with "1": the tag was the compromised thing.
+func namesTag(cd *cveData, tag string) (string, bool) {
+	tag = strings.TrimLeft(tag, "vV")
+	for _, id := range cd.productOrder {
+		for _, r := range cd.products[id] {
+			if tag != "" && r.status == "affected" && r.lessThan == "" && r.lessThanOrEqual == "" && strings.TrimLeft(r.version, "vV") == tag {
+				return r.version, true
+			}
+		}
+	}
+	return "", false
+}

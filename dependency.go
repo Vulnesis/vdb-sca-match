@@ -21,4 +21,6 @@ type Dependency struct {
 	// A distribution row tagged with another release is skipped; a row that
 	// names no release still applies.
 	Release string
+
+	tag string // the reference of a GitHub Action as given, when Version is not it
 }

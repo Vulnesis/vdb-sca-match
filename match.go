@@ -25,7 +25,9 @@ type Match struct {
 // the union of matched CVEs. Each method fails soft (log+skip) so one bad path
 // can't drop the dependency.
 func MatchDependency(ctx context.Context, q Querier, dep Dependency) ([]Match, error) {
-	dep.Version = actionVersion(dep.Ecosystem, dep.Version)
+	if v := actionVersion(dep.Ecosystem, dep.Version); v != dep.Version {
+		dep.tag, dep.Version = dep.Version, v
+	}
 	seen := map[string]Match{}
 
 	// add merges a match into the dedup map keyed by CveID. A CVE reached by

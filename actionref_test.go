@@ -51,3 +51,17 @@ func TestMatchActionReferences(t *testing.T) {
 		}
 	}
 }
+
+// The advisory of reviewdog/action-setup names the tag "1", not a range.
+func TestAnAdvisoryCanNameTheTag(t *testing.T) {
+	for ref, want := range map[string]bool{"v1": true, "1": true, "v2": false, "v1.0.4": false, "main": false} {
+		q := &fakeQuerier{versionRange: [][]any{vrs("CVE-A", "p", "github", "affected", "1", "")}}
+		got := false
+		for _, m := range MatchDependencyMust(t, q, Dependency{Name: "o/r", Version: ref, Ecosystem: "github-actions"}) {
+			got = got || m.Method == "version-range:exact" && m.VulnerableRange == "=1"
+		}
+		if got != want {
+			t.Errorf("%s = %v", ref, got)
+		}
+	}
+}

@@ -287,6 +287,9 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		dropSupersededZeroRows(cd)
 		dropEnvelopeFill(cd, dep.Version, dep.Ecosystem)
 		verdict, method, rangeStr := evaluateCVE(dep.Version, dep.Ecosystem, cd)
+		if v, ok := namesTag(cd, dep.tag); ok && verdict != cveSpecific {
+			verdict, method, rangeStr = cveSpecific, exactMethod(v), "=" + v
+		}
 		if verdict == cveDrop {
 			continue
 		}
