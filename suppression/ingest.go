@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -233,15 +234,11 @@ func (e *Engine) Ingest(ctx context.Context, db Beginner, in IngestInput) (Inges
 		}
 
 		for _, r := range rules {
-			var newer bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM "Suppression"
-					WHERE "orgId" = $1 AND "sourceKind" = 'vex' AND lower("vulnerabilityId") = lower($2)
-					  AND COALESCE("productPurlBase",'') = $3 AND COALESCE("repositoryFullName",'') = $4
-					  AND COALESCE("statementTimestamp",0) >= $5 AND ("isActive" OR "reviewState" = 'pending'))`,
-				in.OrgID, s.VulnID, r.ProductPurlBase, repo, stTS).Scan(&newer); err != nil {
+			held, err := LiveRules(ctx, tx, in.OrgID, s.VulnID, r.ProductPurlBase, repo, "")
+			if err != nil {
 				return res, err
 			}
-			if newer {
+			if slices.ContainsFunc(held, func(k LiveRule) bool { return k.Timestamp >= stTS }) {
 				continue // an equal or newer statement already holds this key
 			}
 			id := uuid.NewString()
@@ -345,16 +342,79 @@ func statementKeys(s vexrules.Statement, repo string) []string {
 	return out
 }
 
+// LiveRule is a VEX rule that is in force or waits for a review.
+type LiveRule struct {
+	UUID      string
+	Timestamp int64
+	// Marker is set for a rule made from one of the org's own markers: a
+	// person's decision, which no document supersedes.
+	Marker bool
+}
+
+// LiveRules returns the VEX rules the org holds for a vulnerability, a package
+// (purlBase, "" for a statement that names no product) and a repository. The
+// stored productPurlBase is compared as a purl and not as text, because rules
+// written before PurlBase had one spelling keep the one they came with. With
+// exceptSource, the rules of that VEX source are left out.
+func LiveRules(ctx context.Context, tx pgx.Tx, orgID, vulnID, purlBase, repo, exceptSource string) ([]LiveRule, error) {
+	sql := `SELECT uuid, COALESCE("statementTimestamp",0), COALESCE("matchBasis",'') = 'marker', COALESCE("productPurlBase",'')
+		FROM "Suppression"
+		WHERE "orgId" = $1 AND "sourceKind" = 'vex' AND lower("vulnerabilityId") = lower($2)
+		  AND COALESCE("repositoryFullName",'') = $3 AND ("isActive" OR "reviewState" = 'pending')`
+	args := []any{orgID, vulnID, repo}
+	if exceptSource != "" {
+		sql += ` AND "vexSourceUuid" IS DISTINCT FROM $4`
+		args = append(args, exceptSource)
+	}
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LiveRule
+	for rows.Next() {
+		var r LiveRule
+		var stored string
+		if err := rows.Scan(&r.UUID, &r.Timestamp, &r.Marker, &stored); err != nil {
+			return nil, err
+		}
+		if samePackage(stored, purlBase) {
+			out = append(out, r)
+		}
+	}
+	return out, rows.Err()
+}
+
+// samePackage compares two product bases. A rule without a product is about
+// every package and is the same only as another one without.
+func samePackage(a, b string) bool {
+	if a == "" || b == "" {
+		return a == b
+	}
+	return vexrules.PurlBase(a) == vexrules.PurlBase(b)
+}
+
 // supersedeOlder deactivates VEX rules for the same key whose statement is
 // older than ts. Rules made from one of the org's own markers are a person's
 // decision and are left alone, as is every non-VEX rule.
 func supersedeOlder(ctx context.Context, tx pgx.Tx, orgID, vulnID, purlBase, repo string, ts int64, by string, now int64) ([]string, error) {
-	rows, err := tx.Query(ctx, `UPDATE "Suppression" SET "isActive" = false, "deactivatedAt" = $6, "deactivatedReason" = 'Superseded by a newer VEX statement',
-			"supersededBy" = $7, "updatedAt" = $6, "reviewState" = CASE WHEN "reviewState" = 'pending' THEN 'rejected' ELSE "reviewState" END
-		WHERE "orgId" = $1 AND "sourceKind" = 'vex' AND COALESCE("matchBasis",'') <> 'marker'
-		  AND lower("vulnerabilityId") = lower($2) AND COALESCE("productPurlBase",'') = $3 AND COALESCE("repositoryFullName",'') = $4
-		  AND COALESCE("statementTimestamp",0) < $5 AND ("isActive" OR "reviewState" = 'pending')
-		RETURNING uuid`, orgID, vulnID, purlBase, repo, ts, now, nz(by))
+	live, err := LiveRules(ctx, tx, orgID, vulnID, purlBase, repo, "")
+	if err != nil {
+		return nil, err
+	}
+	var older []string
+	for _, r := range live {
+		if !r.Marker && r.Timestamp < ts {
+			older = append(older, r.UUID)
+		}
+	}
+	if len(older) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `UPDATE "Suppression" SET "isActive" = false, "deactivatedAt" = $3, "deactivatedReason" = 'Superseded by a newer VEX statement',
+			"supersededBy" = $4, "updatedAt" = $3, "reviewState" = CASE WHEN "reviewState" = 'pending' THEN 'rejected' ELSE "reviewState" END
+		WHERE "orgId" = $1 AND uuid = ANY($2) AND ("isActive" OR "reviewState" = 'pending')
+		RETURNING uuid`, orgID, older, now, nz(by))
 	if err != nil {
 		return nil, err
 	}
