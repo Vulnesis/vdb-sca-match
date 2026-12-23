@@ -9,8 +9,7 @@ import (
 	"time"
 )
 
-// Candidate is one release of a package. The caller has already removed every
-// release reported as malware: no outcome may ever be drawn from one.
+// Candidate is one release of a package.
 type Candidate struct {
 	Version string
 	// PublishedAtMs is the release time in Unix milliseconds, nil when unknown.
@@ -20,8 +19,12 @@ type Candidate struct {
 	// clean releases only, and kept for rolling, which is the most recent
 	// release day whatever its exposure.
 	Exposed bool
+	// Malware marks a release reported as malware, by an advisory or by its scan. No outcome
+	// is ever drawn from one. A caller may leave such releases out, but only with the mark is
+	// it known that the running version itself is malware.
+	Malware bool
 	// Scan and DiscoveredAtMs (when we first saw the release, Unix milliseconds) hold a new
-	// release until its scan is complete; see hold.go. Without DiscoveredAtMs nothing is held.
+	// release until its scan is complete; see hold.go. Without a time nothing is held.
 	Scan           ScanState
 	DiscoveredAtMs *int64
 }
@@ -94,8 +97,8 @@ type entry struct {
 	info Info
 }
 
-// Pick computes all outcomes. running may be empty. Candidates must already be
-// free of malware; latest, safest and stable skip the ones marked Exposed and
+// Pick computes all outcomes. running may be empty. No outcome names
+// malware; latest, safest and stable skip the ones marked Exposed and
 // rolling keeps them. Duplicates by version string are merged, keeping the
 // earliest dates and the most complete scan.
 func Pick(ecosystem, running string, candidates []Candidate) Picks {
@@ -106,12 +109,12 @@ func Pick(ecosystem, running string, candidates []Candidate) Picks {
 func PickAt(ecosystem, running string, candidates []Candidate, now time.Time) Picks {
 	scheme := SchemeFor(ecosystem)
 	every := analyse(scheme, candidates)
-	free, held := releaseHeld(ecosystem, scheme, every, now)
+	free, held := releaseHeld(ecosystem, scheme, running, every, now)
 	out := pickFrom(ecosystem, scheme, running, free, every)
 	if len(held) > 0 {
 		out.Held = held
 		open := pickFrom(ecosystem, scheme, running, every, every)
-		if s := stableUnderHold(scheme, running, out.Stable, open.Stable); s != out.Stable {
+		if s := stableUnderHold(scheme, running, out.Stable, open.Stable, runsMalware(scheme, running, candidates)); s != out.Stable {
 			out.Stable = s
 			delete(out.Reasons, "stable")
 		}
@@ -171,7 +174,7 @@ func pickFrom(ecosystem, scheme, running string, all, every []entry) Picks {
 	out.Orderable = packageOrderable(scheme, entries)
 
 	out.Latest = pickHighest(scheme, entries, out.Orderable)
-	out.Safest = pickSafest(scheme, entries, out.Latest, out.Orderable)
+	out.Safest = pickSafest(scheme, running, entries, out.Latest, out.Orderable)
 	if out.Latest == "" {
 		out.Reasons["latest"] = "only-prerelease"
 		out.Reasons["safest"] = "only-prerelease"
@@ -231,12 +234,28 @@ func PickRollingTarget(ecosystem, running string, rolling []string) string {
 	return pickClosest(scheme, running, rolling)
 }
 
-func analyse(scheme string, clean []Candidate) []entry {
+func runsMalware(scheme, running string, candidates []Candidate) bool {
+	for _, c := range candidates {
+		if c.Malware && sameVersion(scheme, strings.TrimSpace(c.Version), running) {
+			return true
+		}
+	}
+	return false
+}
+
+// analyse merges the duplicates and drops the malware, whatever row of the version says so ("v1.2.0", "1.2.0").
+func analyse(scheme string, candidates []Candidate) []entry {
+	malware := map[string]bool{}
+	for _, c := range candidates {
+		if c.Malware {
+			malware[strings.TrimPrefix(strings.TrimSpace(c.Version), "v")] = true
+		}
+	}
 	byVersion := map[string]int{}
 	var out []entry
-	for _, c := range clean {
+	for _, c := range candidates {
 		v := strings.TrimSpace(c.Version)
-		if v == "" {
+		if v == "" || malware[strings.TrimPrefix(v, "v")] {
 			continue
 		}
 		if i, seen := byVersion[v]; seen {

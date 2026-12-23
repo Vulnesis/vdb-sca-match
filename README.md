@@ -57,7 +57,7 @@ every ecosystem the platform knows (`version.SchemeFor`):
   `nightly`, `milestone`, `git-snapshot`, `pseudo-version`, `branch-ref`, ...).
 - `Order(ecosystem, a, b)`: the scheme's own ordering (PEP 440 epochs, Debian tildes,
   Maven qualifiers, RubyGems letters, Go pseudo-versions, and so on).
-- `Pick(ecosystem, running, candidates)`: candidates are free of malware. `latest` and `safest`
+- `Pick(ecosystem, running, candidates)`: a candidate marked `Malware` is never picked. `latest` and `safest`
   (the highest clean stable release, not the newest by date), `stable` (the clean stable release
   closest to `running`) and `rolling` (every version from the release day of the highest version, or the most
   recent day when versions cannot be ordered; pre-releases and exposed releases included, since only malware is excluded). A `Candidate`
@@ -69,6 +69,13 @@ every ecosystem the platform knows (`version.SchemeFor`):
   the highest stable version (v1.9.2 newest gives v1.9.1) and needs no dates; when versions
   cannot be ordered it is the member of `rollingPrevDay` closest to `running`
   (reason `semver-fallback-day`). Both keep exposed releases, as `rolling` does.
+- The hold: in npm, PyPI, crates.io and NuGet a new release is left out of every pick except
+  `parity` until its malware scan is complete, for at most 24 hours after it was published or
+  discovered, whichever is earlier. `Held` lists those releases with their end time. The running
+  version is not held while nothing is known against it. The hold never makes `stable` name a
+  release below the running version or of another major version: it is empty with the reason
+  `scan-pending`, and `StableHeld` names the fix. A running version marked `Malware` is the
+  exception, and takes the closest clean release there is.
 - `EncodeRolling` / `DecodeRolling`: the comma-delimited form of a rolling set.
 
 Sixty-seven schemes are catalogued in `version/schemes.json` (embedded, `version.Catalogue`),

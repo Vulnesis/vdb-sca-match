@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// ScanState is what the malware scan of a release established. The caller removes a
-// release whose scan found malware; it is never a candidate.
+// ScanState is what the malware scan of a release established. A release
+// whose scan found malware is marked Malware instead.
 type ScanState int
 
 const (
@@ -49,26 +49,33 @@ type Held struct {
 	Until time.Time
 }
 
-// HeldUntil reports whether c waits for its scan at now, and until when at most. A
-// release whose discovery time is unknown is not held, and neither is one published
-// longer ago than HoldFor: it is new to us, not new.
+// HeldUntil reports whether c waits for its scan at now, and until when at most: HoldFor
+// after it was published or after we discovered it, whichever is earlier. A time that is
+// unknown or lies in the future (a wrong clock) does not count, and without any the release
+// is not held.
 func HeldUntil(ecosystem string, c Candidate, now time.Time) (time.Time, bool) {
-	if c.Scan != ScanUnfinished || c.DiscoveredAtMs == nil || !HoldsNewReleases(ecosystem) {
+	if c.Scan != ScanUnfinished || !HoldsNewReleases(ecosystem) {
 		return time.Time{}, false
 	}
-	if c.PublishedAtMs != nil && now.Sub(time.UnixMilli(*c.PublishedAtMs)) >= HoldFor {
-		return time.Time{}, false
+	var until time.Time
+	for _, ms := range []*int64{c.PublishedAtMs, c.DiscoveredAtMs} {
+		if ms == nil {
+			continue
+		}
+		at := time.UnixMilli(*ms).UTC()
+		if end := at.Add(HoldFor); !at.After(now) && (until.IsZero() || end.Before(until)) {
+			until = end
+		}
 	}
-	found := time.UnixMilli(*c.DiscoveredAtMs).UTC()
-	until := found.Add(HoldFor)
-	// A time in the future is a wrong clock, and must not hold a release for longer.
-	return until, !found.After(now) && now.Before(until)
+	return until, now.Before(until)
 }
 
-// releaseHeld splits the entries in those that may be picked and those that are held.
-func releaseHeld(ecosystem, scheme string, all []entry, now time.Time) (free []entry, held []Held) {
+// releaseHeld splits the entries in those that may be picked and those that are held. The
+// running version is never held while nothing is known against it: it is installed already,
+// and holding it would only move somebody to an older one.
+func releaseHeld(ecosystem, scheme, running string, all []entry, now time.Time) (free []entry, held []Held) {
 	for _, e := range all {
-		if until, wait := HeldUntil(ecosystem, e.Candidate, now); wait {
+		if until, wait := HeldUntil(ecosystem, e.Candidate, now); wait && (e.Exposed || !sameVersion(scheme, e.Version, running)) {
 			held = append(held, Held{Version: e.Version, Reason: ReasonScanPending, Until: until})
 			continue
 		}
@@ -80,15 +87,22 @@ func releaseHeld(ecosystem, scheme string, all []entry, now time.Time) (free []e
 
 // pickSafest is the highest stable release with a complete, clean scan on the release line
 // (major.minor) of highest, or highest itself when the line has none. It stays on the line
-// so that a scan of an old release never moves the pick to another one.
-func pickSafest(scheme string, entries []entry, highest string, orderable bool) string {
+// so that a scan of an old release never moves the pick to another one. Nor does it go below
+// a running version against which nothing is known but that its scan is missing.
+func pickSafest(scheme, running string, entries []entry, highest string, orderable bool) string {
 	line, ok := numericCore(highest)
 	if !orderable || !ok {
 		return highest
 	}
+	floor := ""
+	for _, e := range entries {
+		if e.Scan == ScanUnfinished && sameVersion(scheme, e.Version, running) {
+			floor = e.Version
+		}
+	}
 	var scanned []entry
 	for _, e := range entries {
-		if e.Scan != ScanClean {
+		if e.Scan != ScanClean || (floor != "" && higher(scheme, floor, e.Version)) {
 			continue
 		}
 		if core, ok := numericCore(e.Version); ok && core[0] == line[0] && core[1] == line[1] {
@@ -124,23 +138,33 @@ func explainHeld(out *Picks, open Picks) {
 
 // offered are the candidates that are not held now.
 func offered(ecosystem, scheme string, candidates []Candidate) []entry {
-	free, _ := releaseHeld(ecosystem, scheme, analyse(scheme, candidates), time.Now())
+	free, _ := releaseHeld(ecosystem, scheme, "", analyse(scheme, candidates), time.Now())
 	return free
 }
 
 // stableUnderHold is the Stable pick, given the one the hold leaves and the one there would
-// be without it. An unfinished scan alone never moves anybody down: a held version that
-// already runs stays Stable, and a fix that is held leaves Stable empty (scan-pending)
-// rather than naming a release below the running one.
-func stableUnderHold(scheme, running, left, open string) string {
-	if running == "" || open == "" || left == open || higher(scheme, running, open) {
+// be without it. A hold ends within a day, so it is no reason to name a release below the
+// running one, or one of another major version, in place of the fix: Stable is empty then
+// (scan-pending). Only a running version that is malware takes what is there.
+func stableUnderHold(scheme, running, left, open string, runsMalware bool) string {
+	if runsMalware || running == "" || left == "" || open == "" || left == open {
 		return left
 	}
-	if !higher(scheme, open, running) {
-		return open
+	if higher(scheme, open, running) && higher(scheme, running, left) {
+		return ""
 	}
-	if left != "" && higher(scheme, running, left) {
+	l, okL := numericCore(left)
+	o, okO := numericCore(open)
+	if okL && okO && l[0] != o[0] {
 		return ""
 	}
 	return left
+}
+
+func sameVersion(scheme, a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	c, ok := CompareScheme(scheme, a, b)
+	return a == b || (ok && c == 0)
 }
