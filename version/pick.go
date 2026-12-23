@@ -20,6 +20,10 @@ type Candidate struct {
 	// clean releases only, and kept for rolling, which is the most recent
 	// release day whatever its exposure.
 	Exposed bool
+	// Scan and DiscoveredAtMs (when we first saw the release, Unix milliseconds) hold a new
+	// release until its scan is complete; see hold.go. Without DiscoveredAtMs nothing is held.
+	Scan           ScanState
+	DiscoveredAtMs *int64
 }
 
 // Picks is the safe harbour outcome for one package.
@@ -32,8 +36,8 @@ type Picks struct {
 	// Latest is the highest stable release. For a package whose versions no
 	// scheme can order, it is the most recently published stable release.
 	Latest string
-	// Safest is the highest stable release. It is computed apart from Latest so
-	// the two definitions can diverge, but today they agree.
+	// Safest is the highest release with a complete, clean malware scan on the
+	// release line of Latest, and Latest itself when that line has none.
 	Safest string
 	// Stable is the stable release closest to the running version.
 	Stable string
@@ -65,7 +69,12 @@ type Picks struct {
 	// no-dates, no-candidates, no-prior-day, dates-incomplete (undated releases
 	// sit between the previous dated day and the newest), no-prior-release. It also says
 	// semver-fallback-day when RollingPrevSemver came from RollingPrevDay.
+	//
+	// It says scan-pending for a pick that is empty because all it could name is held.
 	Reasons map[string]string
+	// Held is every release left out of all picks but Parity until its malware scan is
+	// complete, highest first.
+	Held []Held
 }
 
 // minOrderableShare is the share of a package's stable-looking versions that
@@ -85,11 +94,27 @@ type entry struct {
 // Pick computes all outcomes. running may be empty. Candidates must already be
 // free of malware; latest, safest and stable skip the ones marked Exposed and
 // rolling keeps them. Duplicates by version string are merged, keeping the
-// earliest date.
+// earliest dates and the most complete scan.
 func Pick(ecosystem, running string, candidates []Candidate) Picks {
+	return PickAt(ecosystem, running, candidates, time.Now())
+}
+
+// PickAt is Pick at a given time, which decides what is still held.
+func PickAt(ecosystem, running string, candidates []Candidate, now time.Time) Picks {
 	scheme := SchemeFor(ecosystem)
+	every := analyse(scheme, candidates)
+	free, held := releaseHeld(ecosystem, scheme, every, now)
+	out := pickFrom(ecosystem, scheme, running, free, every)
+	if len(held) > 0 {
+		out.Held = held
+		explainHeld(&out, pickFrom(ecosystem, scheme, running, every, every))
+	}
+	return out
+}
+
+// pickFrom draws the picks from all, and parity from every release, held ones included.
+func pickFrom(ecosystem, scheme, running string, all, every []entry) Picks {
 	out := Picks{Scheme: scheme, Reasons: map[string]string{}}
-	all := analyse(scheme, candidates)
 	out.Rolling, out.RollingDate = pickRolling(scheme, all)
 	if out.RollingDate == "" {
 		out.Reasons["rolling"] = "no-dates"
@@ -117,10 +142,10 @@ func Pick(ecosystem, running string, candidates []Candidate) Picks {
 	switch {
 	case running == "":
 		out.Reasons["parity"] = "no-running-version"
-	case len(all) == 0:
+	case len(every) == 0:
 		out.Reasons["parity"] = "no-candidates"
 	default:
-		out.Parity = pickParity(scheme, running, all)
+		out.Parity = pickParity(scheme, running, every)
 	}
 	entries := cleanEntries(all)
 	if len(entries) == 0 {
@@ -135,7 +160,7 @@ func Pick(ecosystem, running string, candidates []Candidate) Picks {
 	out.Orderable = packageOrderable(scheme, entries)
 
 	out.Latest = pickHighest(scheme, entries, out.Orderable)
-	out.Safest = pickHighest(scheme, entries, out.Orderable)
+	out.Safest = pickSafest(scheme, entries, out.Latest, out.Orderable)
 	if out.Latest == "" {
 		out.Reasons["latest"] = "only-prerelease"
 		out.Reasons["safest"] = "only-prerelease"
@@ -167,7 +192,7 @@ func cleanEntries(all []entry) []entry {
 // PickLatest returns the highest stable release (see Picks.Latest).
 func PickLatest(ecosystem string, candidates []Candidate) string {
 	scheme := SchemeFor(ecosystem)
-	entries := cleanEntries(analyse(scheme, candidates))
+	entries := cleanEntries(offered(ecosystem, scheme, candidates))
 	return pickHighest(scheme, entries, packageOrderable(scheme, entries))
 }
 
@@ -175,7 +200,7 @@ func PickLatest(ecosystem string, candidates []Candidate) string {
 // none or no running version.
 func PickStable(ecosystem, running string, candidates []Candidate) string {
 	scheme := SchemeFor(ecosystem)
-	entries := cleanEntries(analyse(scheme, candidates))
+	entries := cleanEntries(offered(ecosystem, scheme, candidates))
 	if running == "" {
 		return ""
 	}
@@ -186,7 +211,7 @@ func PickStable(ecosystem, running string, candidates []Candidate) string {
 // release date, highest first, and that date. Exposed releases count.
 func PickRolling(ecosystem string, candidates []Candidate) ([]string, string) {
 	scheme := SchemeFor(ecosystem)
-	return pickRolling(scheme, analyse(scheme, candidates))
+	return pickRolling(scheme, offered(ecosystem, scheme, candidates))
 }
 
 // PickRollingTarget resolves the rolling set to one fix target: the member
@@ -212,6 +237,10 @@ func analyse(scheme string, clean []Candidate) []entry {
 			if c.PublishedAtMs != nil && (out[i].PublishedAtMs == nil || *c.PublishedAtMs < *out[i].PublishedAtMs) {
 				out[i].PublishedAtMs = c.PublishedAtMs
 			}
+			if c.DiscoveredAtMs != nil && (out[i].DiscoveredAtMs == nil || *c.DiscoveredAtMs < *out[i].DiscoveredAtMs) {
+				out[i].DiscoveredAtMs = c.DiscoveredAtMs
+			}
+			out[i].Scan = max(out[i].Scan, c.Scan)
 			continue
 		}
 		byVersion[v] = len(out)
