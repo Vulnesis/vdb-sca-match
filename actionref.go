@@ -11,22 +11,29 @@ var releaseTag = regexp.MustCompile(`^[vV]?(\d{1,9}(?:\.\d{1,9}){0,2})(?:[-+].*)
 // branch or a commit.
 //
 // A short tag moves: v4 points at the newest 4.x release, so it is compared as that one.
-// Read as 4.0.0 it was inside ">= 4.0.0, < 4.1.3" long after 4.1.3 was out. A commit or a
-// branch says nothing about the version, and a commit that starts with digits must not be
-// compared as that number.
+// Read as 4.0.0 it was inside ">= 4.0.0, < 4.1.3" long after 4.1.3 was out. A whole line
+// below the fix still matches, such as v44 with "< 46.0.1". A commit or a branch says
+// nothing about the version, and a commit that starts with digits must not be compared as
+// that number.
 func actionVersion(ecosystem, ref string) string {
-	switch strings.ToLower(strings.TrimSpace(ecosystem)) {
+	ecosystem, tag := strings.ToLower(strings.TrimSpace(ecosystem)), strings.TrimSpace(ref)
+	switch ecosystem {
 	case "github", "githubactions", "github-actions":
 	default:
 		return ref
 	}
-	m := releaseTag.FindStringSubmatch(strings.TrimSpace(ref))
+	m := releaseTag.FindStringSubmatch(tag)
 	if m == nil {
 		return ""
 	}
-	v := strings.TrimLeft(strings.TrimSpace(ref), "vV")
-	if v != m[1] || strings.Count(v, ".") == 2 {
+	v := strings.TrimLeft(tag, "vV")
+	dots := strings.Count(v, ".")
+	moves := v == m[1] && dots < 2
+	if ecosystem == "github" { // any project, where 2.7 can be a release of its own
+		moves = moves && v != tag && dots == 0
+	}
+	if !moves {
 		return v
 	}
-	return v + strings.Repeat(".999999999", 2-strings.Count(v, "."))
+	return v + strings.Repeat(".999999999", 2-dots)
 }
