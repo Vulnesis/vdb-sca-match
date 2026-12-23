@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/Vulnesis/vdb-sca-match/registry"
 )
 
 // CanonicalEcosystem maps a PURL `type` to the ecosystem naming used by
@@ -11,63 +13,9 @@ import (
 // PURL types diverge from the registry naming for a few ecosystems — golang→go,
 // gem→rubygems, composer→packagist — so a raw `LOWER(pv.ecosystem)=LOWER(purlType)`
 // comparison under-matches those. Everything else is identity.
-func CanonicalEcosystem(purlType string) string {
-	switch strings.ToLower(strings.TrimSpace(purlType)) {
-	case "golang":
-		return "go"
-	case "gem":
-		return "rubygems"
-	case "composer":
-		return "packagist"
-	case "python", "pip":
-		return "pypi"
-	default:
-		return strings.ToLower(strings.TrimSpace(purlType))
-	}
-}
+func CanonicalEcosystem(purlType string) string { return registry.Canonical(purlType) }
 
-// ecosystemEvidence is the authoritative set of CVEAffected ecosystem signals for
-// one canonical ecosystem: the registry collectionURL values a processor stamps,
-// and the (lowercased) vendor names that denote it. CVEAffected has no ecosystem
-// column, so these are the only reliable way to ecosystem-scope a name-based
-// match. Keep in sync with vdb-manager's collectionURLToEcosystem / vendorToEcosystem
-// (internal/db/ecosystem.go) and the per-source collectionURL constants + GHSA
-// ecosystemMap in vdb-manager/scripts/go-processors/cmd/*.
-var ecosystemEvidence = map[string]struct {
-	urls    []string
-	vendors []string
-}{
-	"npm":       {urls: []string{"https://registry.npmjs.org", "https://www.npmjs.com"}, vendors: []string{"npm"}},
-	"pypi":      {urls: []string{"https://pypi.org", "https://pypi.python.org"}, vendors: []string{"pypi"}},
-	"go":        {urls: []string{"https://pkg.go.dev", "https://golang.org/pkg"}, vendors: []string{"go"}},
-	"maven":     {urls: []string{"https://repo.maven.apache.org/maven2", "https://search.maven.org"}, vendors: []string{"maven"}},
-	"cargo":     {urls: []string{"https://crates.io"}, vendors: []string{"crates.io"}},
-	"rubygems":  {urls: []string{"https://rubygems.org"}, vendors: []string{"rubygems"}},
-	"nuget":     {urls: []string{"https://www.nuget.org", "https://nuget.org/packages", "https://api.nuget.org/v3/index.json"}, vendors: []string{"nuget"}},
-	"packagist": {urls: []string{"https://packagist.org", "https://repo.packagist.org"}, vendors: []string{"packagist"}},
-	"pub":       {urls: []string{"https://pub.dev"}, vendors: []string{"pub"}},
-	"hex":       {urls: []string{"https://hex.pm", "https://repo.hex.pm"}, vendors: []string{"hex"}},
-	"cran":      {urls: []string{"https://cran.r-project.org"}, vendors: []string{"cran"}},
-	"julia":     {urls: []string{"https://juliahub.com", "https://pkg.julialang.org"}, vendors: []string{"julia"}},
-	"swift":     {urls: []string{"https://swiftpackageindex.com"}, vendors: []string{"swifturl", "swift"}},
-	"conan":     {urls: []string{"https://conan.io/center"}, vendors: []string{"conan"}},
-	"homebrew":  {urls: []string{"https://formulae.brew.sh"}, vendors: []string{"homebrew"}},
-	"alpine":    {urls: []string{"https://pkgs.alpinelinux.org"}, vendors: []string{"alpine"}},
-	// Distributions, for OS packages (DistroEcosystem). Their advisories carry
-	// the distribution's own versions, with backported fixes.
-	"debian":    {urls: []string{"https://packages.debian.org", "https://security-tracker.debian.org"}, vendors: []string{"debian"}},
-	"ubuntu":    {urls: []string{"https://launchpad.net", "https://ubuntu.com/security"}, vendors: []string{"ubuntu"}},
-	"redhat":    {urls: []string{"https://access.redhat.com", "https://catalog.redhat.com", "https://www.redhat.com"}, vendors: []string{"red hat", "redhat"}},
-	"rocky":     {urls: []string{"https://errata.rockylinux.org"}, vendors: []string{"rocky", "rocky linux"}},
-	"almalinux": {urls: []string{"https://errata.almalinux.org"}, vendors: []string{"almalinux"}},
-	"amazon":    {urls: []string{"https://alas.aws.amazon.com"}, vendors: []string{"amazon"}},
-	"suse":      {urls: []string{"https://www.suse.com", "https://packagehub.suse.com"}, vendors: []string{"suse"}},
-	"fedora":    {urls: []string{"https://bodhi.fedoraproject.org"}, vendors: []string{"fedora"}},
-	"wolfi":     {urls: []string{"https://wolfi.dev", "https://images.chainguard.dev"}, vendors: []string{"wolfi", "chainguard"}},
-	// The Arch Security Tracker (AVG groups). AUR rows are a user repository, not
-	// the distribution, and stay under their own vendor.
-	"arch": {urls: []string{"https://security.archlinux.org"}, vendors: []string{"arch"}},
-}
+var ecosystemEvidence = registry.Evidence
 
 // EcosystemEvidence resolves a PURL `type` (or canonical ecosystem) to its
 // authoritative CVEAffected scoping values. ok is false when the ecosystem is
@@ -83,7 +31,7 @@ func EcosystemEvidence(eco string) (canonical string, registryURLs, vendors []st
 	if !found {
 		return canonical, nil, nil, false
 	}
-	return canonical, ev.urls, ev.vendors, true
+	return canonical, ev.URLs, ev.Vendors, true
 }
 
 // RegistryEcosystem is the package registry a purl names (npm, pypi, maven and
@@ -135,10 +83,10 @@ var distributions = map[string]bool{
 func nativeOnlyClauses() (outer, inner string, args []any) {
 	var vendors, regURLs, regVendors []string
 	for eco, ev := range ecosystemEvidence {
-		vendors = append(vendors, ev.vendors...)
+		vendors = append(vendors, ev.Vendors...)
 		if !distributions[eco] {
-			regURLs = append(regURLs, ev.urls...)
-			regVendors = append(regVendors, ev.vendors...)
+			regURLs = append(regURLs, ev.URLs...)
+			regVendors = append(regVendors, ev.Vendors...)
 		}
 	}
 	sort.Strings(vendors)

@@ -1,0 +1,110 @@
+package registry
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// rows are shapes stored in "CVEAffected" today.
+var rows = []struct{ url, vendor, want string }{
+	{"https://formulae.brew.sh", "homebrew", "homebrew"},
+	{"https://registry.npmjs.org", "npm", "npm"},
+	{"https://registry.npmjs.org", "zalastax", "npm"}, // a person
+	{"https://registry.npmjs.org/", "unknown", "npm"},
+	{"https://registry.npmjs.org", "PyPI", "npm"}, // the address wins
+	{"https://pypi.python.org", "PyPI", "pypi"},
+	{"", "PyPI", "pypi"},
+	{"", "Debian:14", "debian"},
+	{"", "crates.io", "cargo"},
+	{"https://images.chainguard.dev", "chainguard", "wolfi"},
+	{"https://aur.archlinux.org", "aur", "aur"},
+	{"https://security.archlinux.org", "arch", "arch"},
+	{"https://open-vsx.org", "unknown", "openvsx"},
+	{"https://bitnami.com", "Bitnami", ""}, // an address we do not know
+	{"https://bitnami.com", "npm", ""},
+	{"", "TuxCare:npm", ""}, // their own builds, not npm's
+	{"", "unknown", ""},
+	{"", "", ""},
+	{"", "o'brien", ""},
+}
+
+func TestOf(t *testing.T) {
+	for _, r := range rows {
+		if got := Of(r.url, r.vendor); got != r.want {
+			t.Errorf("Of(%q, %q) = %q, want %q", r.url, r.vendor, got, r.want)
+		}
+	}
+}
+
+func TestName(t *testing.T) {
+	for in, want := range map[string]string{
+		"npm": "npm", "golang": "go", "go-dev": "go", "composer": "packagist", "gem": "rubygems",
+		"homebrew-cask": "homebrew", "homebrew-bottle": "homebrew", "chainguard": "wolfi", "PyPI": "pypi",
+		"conda": "", "helm": "", "vulnesis": "", "": "",
+	} {
+		if got := Name(in); got != want {
+			t.Errorf("Name(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// One address or vendor under two registries would make the answer depend on
+// the order of a map.
+func TestTablesDoNotOverlap(t *testing.T) {
+	seen := map[string]string{}
+	for _, table := range []map[string]struct {
+		URLs    []string
+		Vendors []string
+	}{Evidence, more} {
+		for eco, ev := range table {
+			for _, k := range append(append([]string{}, ev.URLs...), ev.Vendors...) {
+				if k != strings.TrimRight(strings.ToLower(k), "/") {
+					t.Errorf("%s: %q must be lower case without a slash at the end", eco, k)
+				}
+				if other, ok := seen[k]; ok && other != eco {
+					t.Errorf("%q belongs to %s and %s", k, other, eco)
+				}
+				seen[k] = eco
+			}
+		}
+	}
+}
+
+// The SQL and the Go answer must be the same for every row.
+func TestOfSQLMatchesOf(t *testing.T) {
+	dsn := os.Getenv("SCA_MATCH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("SCA_MATCH_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	check := func(url, vendor any, u, v string) {
+		t.Helper()
+		var got string
+		if err := conn.QueryRow(ctx, `SELECT `+OfSQL("a")+` FROM (SELECT $1::text AS "collectionURL", $2::text AS vendor) a`, url, vendor).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if want := Of(u, v); got != want {
+			t.Errorf("(%q, %q): SQL says %q, Go says %q", u, v, got, want)
+		}
+	}
+	for _, r := range rows {
+		check(r.url, r.vendor, r.url, r.vendor)
+	}
+	check(nil, nil, "", "")
+	check(nil, "npm", "", "npm")
+	for u := range urlRegistry {
+		check(strings.ToUpper(u)+"/", "x", strings.ToUpper(u)+"/", "x")
+	}
+	for v := range vendorRegistry {
+		check("", strings.ToUpper(v)+":1", "", strings.ToUpper(v)+":1")
+	}
+}
