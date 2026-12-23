@@ -24,7 +24,7 @@ type Candidate struct {
 	// it known that the running version itself is malware.
 	Malware bool
 	// Scan and DiscoveredAtMs (when we first saw the release, Unix milliseconds) hold a new
-	// release until its scan is complete; see hold.go. Without a time nothing is held.
+	// release until its scan is complete; see hold.go. Without a scan state, or without a time, nothing is held.
 	Scan           ScanState
 	DiscoveredAtMs *int64
 }

@@ -70,7 +70,7 @@ every ecosystem the platform knows (`version.SchemeFor`):
   cannot be ordered it is the member of `rollingPrevDay` closest to `running`
   (reason `semver-fallback-day`). Both keep exposed releases, as `rolling` does.
 - The hold: in npm, PyPI, crates.io and NuGet a new release is left out of every pick except
-  `parity` until its malware scan is complete, for at most 24 hours after it was published or
+  `parity` until its malware scan is complete (when the caller tells its `Scan`), for at most 24 hours after it was published or
   discovered, whichever is earlier. `Held` lists those releases with their end time. The running
   version is not held while nothing is known against it. The hold never makes `stable` name a
   release below the running version or of another major version: it is empty with the reason

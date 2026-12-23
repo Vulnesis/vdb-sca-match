@@ -10,8 +10,10 @@ import (
 type ScanState int
 
 const (
+	// ScanNotTold: the caller says nothing about scans. Such a release is never held.
+	ScanNotTold ScanState = iota
 	// ScanUnfinished: no scan on record, or a scan that could not read all of the package.
-	ScanUnfinished ScanState = iota
+	ScanUnfinished
 	// ScanComplete: scanned whole, with something noted that is not malware.
 	ScanComplete
 	// ScanClean: scanned whole, nothing found.

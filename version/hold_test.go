@@ -108,7 +108,7 @@ func TestTheHoldNeverMovesStableDown(t *testing.T) {
 		return Candidate{Version: v, PublishedAtMs: &old, DiscoveredAtMs: &old, Scan: ScanClean}
 	}
 	pending := func(v string) Candidate {
-		return Candidate{Version: v, PublishedAtMs: &fresh, DiscoveredAtMs: &fresh}
+		return Candidate{Version: v, PublishedAtMs: &fresh, DiscoveredAtMs: &fresh, Scan: ScanUnfinished}
 	}
 	malware := func(v string) Candidate { return Candidate{Version: v, Malware: true, PublishedAtMs: &old} }
 	exposed := func(c Candidate) Candidate { c.Exposed = true; return c }
@@ -157,7 +157,7 @@ func TestTheHoldEndsADayAfterTheEarlierDate(t *testing.T) {
 		{"no usable time", ago(-1), ago(-1), 0},
 		{"no time", nil, nil, 0},
 	} {
-		until, held := HeldUntil("npm", Candidate{Version: "1.0.0", PublishedAtMs: c.published, DiscoveredAtMs: c.discovered}, holdNow)
+		until, held := HeldUntil("npm", Candidate{Version: "1.0.0", Scan: ScanUnfinished, PublishedAtMs: c.published, DiscoveredAtMs: c.discovered}, holdNow)
 		if held != (c.hoursLeft > 0) || (held && !until.Equal(holdNow.Add(time.Duration(c.hoursLeft)*time.Hour))) {
 			t.Errorf("%s: held %v until %s, want %d h", c.name, held, until, c.hoursLeft)
 		}
@@ -192,6 +192,20 @@ func TestMalwareIsNeverPicked(t *testing.T) {
 	bad.Malware, bad.PublishedAtMs = true, bad.DiscoveredAtMs
 	p := PickAt("npm", "2.0.0", []Candidate{release("1.0.0", ScanClean, 0), release("2.0.0", ScanClean, 0), bad}, holdNow)
 	if p.Latest != "1.0.0" || p.Safest != "1.0.0" || p.Stable != "1.0.0" || p.Parity != "1.0.0" || len(p.Rolling) != 0 {
+		t.Errorf("%+v", p)
+	}
+}
+
+// A caller that knows nothing of scans gives a version and its date. Nothing is held for it.
+func TestACallerWithoutScansHoldsNothing(t *testing.T) {
+	hour := holdNow.Add(-time.Hour).UnixMilli()
+	p := PickAt("npm", "1.0.0", []Candidate{{Version: "1.0.0"}, {Version: "1.0.1", PublishedAtMs: &hour, DiscoveredAtMs: &hour}}, holdNow)
+	if p.Latest != "1.0.1" || p.Safest != "1.0.1" || len(p.Held) != 0 || !reflect.DeepEqual(p.Rolling, []string{"1.0.1"}) {
+		t.Errorf("%+v", p)
+	}
+	// One row that tells is enough to hold it.
+	p = PickAt("npm", "", []Candidate{{Version: "1.0.0"}, {Version: "1.0.1", PublishedAtMs: &hour}, {Version: "1.0.1", Scan: ScanUnfinished}}, holdNow)
+	if p.Latest != "1.0.0" || len(p.Held) != 1 {
 		t.Errorf("%+v", p)
 	}
 }
