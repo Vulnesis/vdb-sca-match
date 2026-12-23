@@ -401,3 +401,27 @@ func TestWithinUsesRpmForAmazon(t *testing.T) {
 		}
 	}
 }
+
+// Actions are named by tag (v44.0.0) and their advisories by number (44.0.0).
+func TestGenericReadsALeadingV(t *testing.T) {
+	for _, c := range []struct {
+		installed, from, before, upTo string
+		want                          bool
+	}{
+		{"v44.0.0", "0", "46.0.1", "", true},
+		{"v44", "", "", "45.0.7", true},
+		{"44.0.0", "v1.0.0", "v46.0.1", "", true},
+		{"v46.0.1", "0", "46.0.1", "", false},
+		{"v3.9", "4.0.0", "4.1.3", "", false},
+	} {
+		if in, ok := Within("github", "", c.installed, c.from, c.before, c.upTo); in != c.want || !ok {
+			t.Errorf("%+v: %v, %v", c, in, ok)
+		}
+	}
+	if c, ok := Compare("", "custom", "v1.2.3", "1.2.3"); c != 0 || !ok {
+		t.Errorf("v1.2.3 against 1.2.3 = %d, %v", c, ok)
+	}
+	if c, _ := Compare("", "custom", "vista", "1.0"); c <= 0 {
+		t.Errorf("a word that starts with v is no number: %d", c)
+	}
+}

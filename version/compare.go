@@ -220,7 +220,13 @@ func compareGeneric(a, b string) (int, bool) {
 	return 0, true
 }
 
+// splitVersion drops a leading "v" before a digit. A tag and the bound it is compared
+// with often differ only in that, and "v44" read as text came after every number, so no
+// range held tj-actions/changed-files v44.0.0.
 func splitVersion(v string) []string {
+	if len(v) > 1 && (v[0] == 'v' || v[0] == 'V') && isDigit(v[1]) {
+		v = v[1:]
+	}
 	// Split on . - + _
 	return strings.FieldsFunc(v, func(r rune) bool {
 		return r == '.' || r == '-' || r == '+' || r == '_'
