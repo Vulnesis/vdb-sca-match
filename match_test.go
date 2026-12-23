@@ -912,3 +912,27 @@ func TestVersionRangeTimeoutIsAnError(t *testing.T) {
 		t.Fatal("a timed-out version-range read returned no error")
 	}
 }
+
+// The "@" of an npm scope is not the version separator.
+func TestParsePurl_LiteralScope(t *testing.T) {
+	for in, want := range map[string][3]string{
+		"pkg:npm/@babel/core":              {"npm", "@babel/core", ""},
+		"pkg:npm/@babel%2Fcore":            {"npm", "@babel/core", ""},
+		"pkg:npm/@babel%2fcore":            {"npm", "@babel/core", ""},
+		"pkg:npm/%40babel/core":            {"npm", "@babel/core", ""},
+		"pkg:npm/%40babel%2Fcore":          {"npm", "@babel/core", ""},
+		"pkg:npm/@babel/core@7.0.0":        {"npm", "@babel/core", "7.0.0"},
+		"pkg:npm/@babel%2Fcore@7.0.0":      {"npm", "@babel/core", "7.0.0"},
+		"pkg:npm/%40babel/core@7.0.0":      {"npm", "@babel/core", "7.0.0"},
+		"pkg:npm/@babel/core?arch=x#lib":   {"npm", "@babel/core", ""},
+		"pkg:github/o/r@release/1.0":       {"github", "o/r", "release/1.0"},
+		"pkg:golang/github.com%2Fa%2Fb@v1": {"golang", "github.com/a/b", "v1"},
+		"pkg:npm/lodash":                   {"npm", "lodash", ""},
+		"pkg:npm/@3.1":                     {"npm", "", "3.1"},
+	} {
+		eco, name, version := ParsePurl(in)
+		if got := [3]string{eco, name, version}; got != want {
+			t.Errorf("ParsePurl(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

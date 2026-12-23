@@ -24,7 +24,7 @@ func ParsePurl(purl string) (ecosystem, fullName, version string) {
 	if q := strings.IndexByte(s, '?'); q >= 0 {
 		s = s[:q]
 	}
-	if at := strings.LastIndex(s, "@"); at >= 0 {
+	if at := strings.LastIndex(s, "@"); at >= 0 && !opensScope(s, at) {
 		version = s[at+1:]
 		s = s[:at]
 	}
@@ -33,6 +33,20 @@ func ParsePurl(purl string) (ecosystem, fullName, version string) {
 		return "", "", unescape(version)
 	}
 	return ecosystemFromType(ecoPart), unescape(namePart), unescape(version)
+}
+
+// opensScope reports whether the "@" at i starts the scope of an npm name that
+// is written without %40, as in pkg:npm/@babel/core or pkg:npm/@babel%2Fcore.
+// Taken for the version separator, it left no name and the version "babel/core",
+// so a dependency without a version, or with one stated beside the purl, was
+// looked up as nothing.
+func opensScope(s string, i int) bool {
+	if i == 0 || s[i-1] != '/' {
+		return false
+	}
+	rest := strings.ToLower(s[i:])
+
+	return strings.Contains(rest, "/") || strings.Contains(rest, "%2f")
 }
 
 func unescape(s string) string {
