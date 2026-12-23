@@ -36,8 +36,11 @@ func TestANewReleaseWaitsForItsScan(t *testing.T) {
 		{"the other name of a registry", "crates.io", release("1.0.1", ScanUnfinished, time.Hour), "1.0.0"},
 	} {
 		p := PickAt(c.eco, "1.0.1", []Candidate{old, c.newest}, holdNow)
-		if p.Latest != c.want || p.Safest != c.want || p.Stable != c.want {
-			t.Errorf("%s: latest %q safest %q stable %q, want %q", c.name, p.Latest, p.Safest, p.Stable, c.want)
+		if p.Latest != c.want || p.Safest != c.want {
+			t.Errorf("%s: latest %q safest %q, want %q", c.name, p.Latest, p.Safest, c.want)
+		}
+		if p.Stable != "1.0.1" {
+			t.Errorf("%s: stable %q, want the version that runs", c.name, p.Stable)
 		}
 		if p.Parity != "1.0.1" {
 			t.Errorf("%s: parity %q, it is no safety pick and is not held", c.name, p.Parity)
@@ -65,7 +68,7 @@ func TestAnOldReleaseDiscoveredTodayIsNotHeld(t *testing.T) {
 
 func TestAPickEmptiedByTheHoldSaysSo(t *testing.T) {
 	c := release("1.0.0", ScanUnfinished, time.Hour)
-	p := PickAt("npm", "1.0.0", []Candidate{c}, holdNow)
+	p := PickAt("npm", "0.9.0", []Candidate{c}, holdNow)
 	for _, k := range []string{"latest", "safest", "stable"} {
 		if p.Reasons[k] != ReasonScanPending {
 			t.Errorf("%s: reason %q", k, p.Reasons[k])
@@ -97,6 +100,36 @@ func TestSafestPrefersAScannedReleaseOnTheLine(t *testing.T) {
 	} {
 		if p := PickAt("npm", "", c.in, holdNow); p.Safest != c.want || p.Latest != "4.17.21" {
 			t.Errorf("%s: safest %q latest %q, want %q", c.name, p.Safest, p.Latest, c.want)
+		}
+	}
+}
+
+func TestTheHoldNeverMovesStableDown(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	fresh, old := now.Add(-time.Hour).UnixMilli(), now.Add(-90*24*time.Hour).UnixMilli()
+	scanned := func(v string) Candidate {
+		return Candidate{Version: v, PublishedAtMs: &old, DiscoveredAtMs: &old, Scan: ScanClean}
+	}
+	pending := func(v string) Candidate {
+		return Candidate{Version: v, PublishedAtMs: &fresh, DiscoveredAtMs: &fresh}
+	}
+	exposed := func(c Candidate) Candidate { c.Exposed = true; return c }
+	for _, c := range []struct {
+		name, running, stable, reason string
+		candidates                    []Candidate
+	}{
+		{"the running version is held", "1.5.0", "1.5.0", "", []Candidate{scanned("1.4.9"), pending("1.5.0")}},
+		{"it is the only version", "1.5.0", "1.5.0", "", []Candidate{pending("1.5.0")}},
+		{"the running version is held and vulnerable", "1.5.0", "", ReasonScanPending, []Candidate{scanned("1.4.9"), exposed(pending("1.5.0")), pending("1.5.1")}},
+		{"the fix is held", "1.5.0", "", ReasonScanPending, []Candidate{scanned("1.4.9"), exposed(scanned("1.5.0")), pending("1.5.1")}},
+		{"a scanned fix is further up", "1.5.0", "1.6.0", "", []Candidate{scanned("1.4.9"), exposed(scanned("1.5.0")), pending("1.5.1"), scanned("1.6.0")}},
+		{"the fix was below it anyway", "1.5.0", "1.4.9", "", []Candidate{scanned("1.4.9"), exposed(scanned("1.5.0")), pending("1.9.0")}},
+		// The caller removes malware, so the running version is no candidate.
+		{"the running version is malware", "1.5.0", "1.4.9", "", []Candidate{scanned("1.4.9"), pending("3.0.0")}},
+	} {
+		p := PickAt("npm", c.running, c.candidates, now)
+		if p.Stable != c.stable || p.Reasons["stable"] != c.reason {
+			t.Errorf("%s: stable %q (%q), want %q (%q)", c.name, p.Stable, p.Reasons["stable"], c.stable, c.reason)
 		}
 	}
 }

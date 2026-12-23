@@ -107,7 +107,12 @@ func PickAt(ecosystem, running string, candidates []Candidate, now time.Time) Pi
 	out := pickFrom(ecosystem, scheme, running, free, every)
 	if len(held) > 0 {
 		out.Held = held
-		explainHeld(&out, pickFrom(ecosystem, scheme, running, every, every))
+		open := pickFrom(ecosystem, scheme, running, every, every)
+		if s := stableUnderHold(scheme, running, out.Stable, open.Stable); s != out.Stable {
+			out.Stable = s
+			delete(out.Reasons, "stable")
+		}
+		explainHeld(&out, open)
 	}
 	return out
 }
@@ -199,12 +204,7 @@ func PickLatest(ecosystem string, candidates []Candidate) string {
 // PickStable returns the stable release closest to running, "" when there is
 // none or no running version.
 func PickStable(ecosystem, running string, candidates []Candidate) string {
-	scheme := SchemeFor(ecosystem)
-	entries := cleanEntries(offered(ecosystem, scheme, candidates))
-	if running == "" {
-		return ""
-	}
-	return pickClosest(scheme, running, stableVersions(entries, packageOrderable(scheme, entries)))
+	return Pick(ecosystem, running, candidates).Stable
 }
 
 // PickRolling returns the distinct versions published on the most recent

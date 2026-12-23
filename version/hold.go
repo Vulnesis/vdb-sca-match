@@ -127,3 +127,20 @@ func offered(ecosystem, scheme string, candidates []Candidate) []entry {
 	free, _ := releaseHeld(ecosystem, scheme, analyse(scheme, candidates), time.Now())
 	return free
 }
+
+// stableUnderHold is the Stable pick, given the one the hold leaves and the one there would
+// be without it. An unfinished scan alone never moves anybody down: a held version that
+// already runs stays Stable, and a fix that is held leaves Stable empty (scan-pending)
+// rather than naming a release below the running one.
+func stableUnderHold(scheme, running, left, open string) string {
+	if running == "" || open == "" || left == open || higher(scheme, running, open) {
+		return left
+	}
+	if !higher(scheme, open, running) {
+		return open
+	}
+	if left != "" && higher(scheme, running, left) {
+		return ""
+	}
+	return left
+}
