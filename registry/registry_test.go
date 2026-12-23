@@ -24,6 +24,11 @@ var rows = []struct{ url, vendor, want string }{
 	{"https://aur.archlinux.org", "aur", "aur"},
 	{"https://security.archlinux.org", "arch", "arch"},
 	{"https://open-vsx.org", "unknown", "openvsx"},
+	{"https://github.com/marketplace?type=actions", "tj-actions", "github-actions"},
+	{"", "GitHub Actions", "github-actions"},
+	{"https://registry.terraform.io", "hashicorp", "terraform"},
+	{"", "terraform", ""},                  // the product
+	{"", "github.com", ""},                 // where a Go module is hosted
 	{"https://bitnami.com", "Bitnami", ""}, // an address we do not know
 	{"https://bitnami.com", "npm", ""},
 	{"", "TuxCare:npm", ""}, // their own builds, not npm's
@@ -44,10 +49,23 @@ func TestName(t *testing.T) {
 	for in, want := range map[string]string{
 		"npm": "npm", "golang": "go", "go-dev": "go", "composer": "packagist", "gem": "rubygems",
 		"homebrew-cask": "homebrew", "homebrew-bottle": "homebrew", "chainguard": "wolfi", "PyPI": "pypi",
+		"docker": "dockerhub", "oci": "dockerhub", "container": "dockerhub", "actions": "github-actions",
+		"githubactions": "github-actions", "github-actions": "github-actions", "terraform": "terraform", "deb": "",
 		"conda": "", "helm": "", "vulnesis": "", "": "",
 	} {
 		if got := Name(in); got != want {
 			t.Errorf("Name(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestNoSingle(t *testing.T) {
+	for in, want := range map[string]bool{"deb": true, "RPM": true, "apk": true, "npm": false, "debian": false, "conda": false, "": false} {
+		if got := NoSingle(in); got != want {
+			t.Errorf("NoSingle(%q) = %v, want %v", in, got, want)
+		}
+		if want && Name(in) != "" {
+			t.Errorf("%q has the registry %q and is said to have none", in, Name(in))
 		}
 	}
 }

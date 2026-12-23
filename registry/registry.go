@@ -41,14 +41,22 @@ var more = map[string]struct {
 	"openvsx":   {URLs: []string{"https://open-vsx.org"}, Vendors: []string{"openvsx"}},
 	"dockerhub": {URLs: []string{"https://hub.docker.com"}, Vendors: []string{"dockerhub"}},
 	"cocoapods": {URLs: []string{"https://cocoapods.org"}, Vendors: []string{"cocoapods"}},
+	// Importers write the first address (GitHub, OSV); the second is the one people see.
+	"github-actions": {URLs: []string{"https://github.com/marketplace?type=actions", "https://github.com/marketplace/actions"}, Vendors: []string{"github actions"}},
+	"terraform":      {URLs: []string{"https://registry.terraform.io"}},
 }
 
 // sameAs are ecosystem names that share the advisories of another one.
 var sameAs = map[string]string{
+	"actions":         "github-actions",
 	"chainguard":      "wolfi",
+	"container":       "dockerhub",
+	"docker":          "dockerhub",
+	"githubactions":   "github-actions",
 	"go-dev":          "go",
 	"homebrew-bottle": "homebrew",
 	"homebrew-cask":   "homebrew",
+	"oci":             "dockerhub",
 }
 
 var urlRegistry, vendorRegistry = index()
@@ -72,7 +80,7 @@ func index() (urls, vendors map[string]string) {
 }
 
 // Name is the name Of and OfSQL use for an ecosystem or PURL type, or "" when
-// no row can be recognised as belonging to it (conda, helm and terraform among
+// no row can be recognised as belonging to it (conda, helm and deb among
 // others). A caller must not drop any row for such an ecosystem.
 func Name(ecosystem string) string {
 	eco := Canonical(ecosystem)
@@ -87,6 +95,15 @@ func Name(ecosystem string) string {
 	}
 	return ""
 }
+
+// distroTypes are PURL types that every distribution of a family shares.
+var distroTypes = map[string]bool{"deb": true, "rpm": true, "apk": true}
+
+// NoSingle reports whether a PURL type is known and names no single registry:
+// "deb" is Debian and Ubuntu. A caller can then ask which distribution is meant.
+// Name is "" for these and also for a type we do not know, where nothing can
+// be asked.
+func NoSingle(purlType string) bool { return distroTypes[Canonical(purlType)] }
 
 // Of is the registry an affected row is about, or "" when the row does not say.
 //
