@@ -72,6 +72,9 @@ type Picks struct {
 	//
 	// It says scan-pending for a pick that is empty because all it could name is held.
 	Reasons map[string]string
+	// StableHeld is the release Stable would name, when Stable is empty only because that
+	// one is held. Held says until when.
+	StableHeld string
 	// Held is every release left out of all picks but Parity until its malware scan is
 	// complete, highest first.
 	Held []Held
@@ -113,6 +116,9 @@ func PickAt(ecosystem, running string, candidates []Candidate, now time.Time) Pi
 			delete(out.Reasons, "stable")
 		}
 		explainHeld(&out, open)
+		if out.Stable == "" {
+			out.StableHeld = open.Stable
+		}
 	}
 	return out
 }

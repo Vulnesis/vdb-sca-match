@@ -128,6 +128,9 @@ func TestTheHoldNeverMovesStableDown(t *testing.T) {
 		{"the running version is malware", "1.5.0", "1.4.9", "", []Candidate{scanned("1.4.9"), pending("3.0.0")}},
 	} {
 		p := PickAt("npm", c.running, c.candidates, now)
+		if want := map[string]string{ReasonScanPending: "1.5.1"}[c.reason]; p.StableHeld != want {
+			t.Errorf("%s: held fix %q, want %q", c.name, p.StableHeld, want)
+		}
 		if p.Stable != c.stable || p.Reasons["stable"] != c.reason {
 			t.Errorf("%s: stable %q (%q), want %q (%q)", c.name, p.Stable, p.Reasons["stable"], c.stable, c.reason)
 		}

@@ -49,10 +49,10 @@ type Held struct {
 	Until time.Time
 }
 
-// heldUntil reports whether c waits for its scan at now, and until when at most. A
+// HeldUntil reports whether c waits for its scan at now, and until when at most. A
 // release whose discovery time is unknown is not held, and neither is one published
 // longer ago than HoldFor: it is new to us, not new.
-func heldUntil(ecosystem string, c Candidate, now time.Time) (time.Time, bool) {
+func HeldUntil(ecosystem string, c Candidate, now time.Time) (time.Time, bool) {
 	if c.Scan != ScanUnfinished || c.DiscoveredAtMs == nil || !HoldsNewReleases(ecosystem) {
 		return time.Time{}, false
 	}
@@ -68,7 +68,7 @@ func heldUntil(ecosystem string, c Candidate, now time.Time) (time.Time, bool) {
 // releaseHeld splits the entries in those that may be picked and those that are held.
 func releaseHeld(ecosystem, scheme string, all []entry, now time.Time) (free []entry, held []Held) {
 	for _, e := range all {
-		if until, wait := heldUntil(ecosystem, e.Candidate, now); wait {
+		if until, wait := HeldUntil(ecosystem, e.Candidate, now); wait {
 			held = append(held, Held{Version: e.Version, Reason: ReasonScanPending, Until: until})
 			continue
 		}
