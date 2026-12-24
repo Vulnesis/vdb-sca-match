@@ -384,10 +384,29 @@ func endsBefore(eco, versionType, a, b string) bool {
 	return ok && cmp < 0
 }
 
+// commitLike is a git commit, also a short one: hex digits with a letter and a digit among them.
+var commitLike = regexp.MustCompile(`^(?i:[0-9a-f]{7,64})$`)
+
+func isCommitLike(v string) bool {
+	return commitLike.MatchString(v) && strings.ContainsAny(v, "0123456789") && strings.ContainsAny(strings.ToLower(v), "abcdef")
+}
+
+// namesAVersion reports whether a row without bounds names one version that can be compared
+// with the installed one. "< 1.5.0", "n/a", a commit, and the 0 that stands for "from the
+// beginning" (rowIsZeroPlaceholder) do not, and say nothing about the installed version.
+func namesAVersion(r affRow, installed, eco string) bool {
+	v := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(r.version), "="))
+	if v == "" || isZeroVer(v) || strings.ContainsAny(v, "<>=,|* \t") || !strings.ContainsAny(v, "0123456789") || isCommitLike(v) || strings.EqualFold(r.versionType, "git") {
+		return false
+	}
+	_, ok := ver.Compare(eco, r.versionType, installed, v)
+	return ok
+}
+
 // startsAfter reports whether r is a range without an end that is known to start after
 // the installed version. A start that cannot be compared, a commit among them, is not.
 func startsAfter(r affRow, installed, eco string) bool {
-	if !rowIsOpenRange(r) || isZeroVer(r.version) || ver.IsCommitHash("npm", r.version) || strings.EqualFold(r.versionType, "git") {
+	if !rowIsOpenRange(r) || isZeroVer(r.version) || isCommitLike(r.version) || strings.EqualFold(r.versionType, "git") {
 		return false
 	}
 	in, ok := ver.Within(eco, r.versionType, installed, r.version, "", "")
@@ -442,6 +461,7 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 		if !isRange {
 			// Exact entry (version only).
 			if r.version == "" || !exactMatches(installed, r.versionType, r.version) {
+				unreadable = unreadable || r.status == "affected" && !namesAVersion(r, installed, eco)
 				continue
 			}
 			switch r.status {
