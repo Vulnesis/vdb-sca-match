@@ -30,6 +30,7 @@ func Within(ecosystem, versionType, version, lowerBound, lessThan, lessThanOrEqu
 	if version == "" {
 		return false, false
 	}
+	lowerBound, lessThan, lessThanOrEqual = boundVersion(lowerBound), boundVersion(lessThan), boundVersion(lessThanOrEqual)
 
 	scheme := pickScheme(versionType, ecosystem)
 
@@ -98,6 +99,9 @@ func pickScheme(versionType, ecosystem string) string {
 }
 
 func compareWithScheme(scheme, a, b string) (int, bool) {
+	if c, ok, commit := compareCommits(a, b); commit {
+		return c, ok
+	}
 	switch scheme {
 	case "semver":
 		return compareSemver(a, b)
