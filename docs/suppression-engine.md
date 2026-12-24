@@ -55,7 +55,7 @@ ingested from; with no repository it is org-wide, still limited to its vulnerabi
   of creating one, so re-ingesting a Vulnesis VEX adds a `link` audit row and nothing else.
 - A product named without a usable purl (hashes only, a CPE, an undefined bom-ref, a malformed
   purl) creates no rule, writes no evidence and supersedes nothing. `IngestResult.UnmatchedProducts`
-  counts these names so the caller can tell the user. Only a statement that names no product at
+  counts these names, and `IngestResult.Warning` puts them in words for the user. Only a statement that names no product at
   all covers its vulnerability in every package.
 - Inside one document, a `not_affected` statement gives way to an `affected` or
   `under_investigation` statement for the same vulnerability and package that is not older,
