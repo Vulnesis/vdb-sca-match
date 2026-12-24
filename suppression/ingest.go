@@ -69,6 +69,9 @@ type IngestResult struct {
 	// compared with them. UnmatchedNames holds the first maxUnmatchedNames.
 	UnmatchedProducts int
 	UnmatchedNames    []string
+	// Contested counts the not_affected claims left unused because the same
+	// document also says affected or under_investigation about that package.
+	Contested int
 	// FollowUps is the finding work left for RunFollowUps, in the order it
 	// would otherwise have run. Empty unless IngestInput.DeferFindingWork.
 	FollowUps []FollowUp
@@ -138,6 +141,7 @@ func (e *Engine) Ingest(ctx context.Context, db Beginner, in IngestInput) (Inges
 	var audit []AuditEntry
 	var toApply []string
 	unmatched := map[string]bool{}
+	open := openStatements(doc, docTS)
 
 	for _, s := range doc.Statements {
 		d := vexrules.Classify(s)
@@ -188,6 +192,14 @@ func (e *Engine) Ingest(ctx context.Context, db Beginner, in IngestInput) (Inges
 			if len(res.UnmatchedNames) < maxUnmatchedNames {
 				res.UnmatchedNames = append(res.UnmatchedNames, name)
 			}
+		}
+
+		if kept, n := open.uncontested(s, stTS); n > 0 {
+			res.Contested += n
+			if len(kept.Products) == 0 {
+				continue
+			}
+			s = kept
 		}
 
 		rules := vexrules.StatementRules(s, d, repo)

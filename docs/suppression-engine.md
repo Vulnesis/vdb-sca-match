@@ -57,6 +57,10 @@ ingested from; with no repository it is org-wide, still limited to its vulnerabi
   purl) creates no rule, writes no evidence and supersedes nothing. `IngestResult.UnmatchedProducts`
   counts these names so the caller can tell the user. Only a statement that names no product at
   all covers its vulnerability in every package.
+- Inside one document, a `not_affected` statement gives way to an `affected` or
+  `under_investigation` statement for the same vulnerability and package that is not older,
+  whatever their order (`IngestResult.Contested`). Rules hold no version, so this also applies
+  when the two statements name different versions of the package.
 - A newer statement (by statement timestamp) supersedes an older VEX rule for the same
   vulnerability, purl base and repository, whatever order they arrive in. VEX never
   supersedes `console`, `cli`, `cli_ignore`, `nosec` or `bulk` rules, nor a rule that came
