@@ -30,7 +30,7 @@ func Within(ecosystem, versionType, version, lowerBound, lessThan, lessThanOrEqu
 	if version == "" {
 		return false, false
 	}
-	lowerBound, lessThan, lessThanOrEqual = boundVersion(lowerBound), boundVersion(lessThan), boundVersion(lessThanOrEqual)
+	lowerBound, lessThan, lessThanOrEqual = startOf(boundVersion(lowerBound)), boundVersion(lessThan), boundVersion(lessThanOrEqual)
 
 	scheme := pickScheme(versionType, ecosystem)
 
