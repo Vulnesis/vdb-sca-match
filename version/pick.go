@@ -108,7 +108,7 @@ func Pick(ecosystem, running string, candidates []Candidate) Picks {
 // PickAt is Pick at a given time, which decides what is still held.
 func PickAt(ecosystem, running string, candidates []Candidate, now time.Time) Picks {
 	scheme := SchemeFor(ecosystem)
-	every := analyse(scheme, candidates)
+	every := analyse(scheme, running, candidates)
 	free, held := releaseHeld(ecosystem, scheme, running, every, now)
 	out := pickFrom(ecosystem, scheme, running, free, every)
 	if len(held) > 0 {
@@ -244,7 +244,8 @@ func runsMalware(scheme, running string, candidates []Candidate) bool {
 }
 
 // analyse merges the duplicates and drops the malware, whatever row of the version says so ("v1.2.0", "1.2.0").
-func analyse(scheme string, candidates []Candidate) []entry {
+// Commit hashes are no releases (IsCommitHash); only a running one stays.
+func analyse(scheme, running string, candidates []Candidate) []entry {
 	malware := map[string]bool{}
 	for _, c := range candidates {
 		if c.Malware {
@@ -255,7 +256,7 @@ func analyse(scheme string, candidates []Candidate) []entry {
 	var out []entry
 	for _, c := range candidates {
 		v := strings.TrimSpace(c.Version)
-		if v == "" || malware[strings.TrimPrefix(v, "v")] {
+		if v == "" || malware[strings.TrimPrefix(v, "v")] || (releaseSchemes[scheme] && looksLikeCommit(v) && v != running) {
 			continue
 		}
 		if i, seen := byVersion[v]; seen {
@@ -466,7 +467,7 @@ func PickParity(ecosystem, running string, candidates []Candidate) string {
 		return ""
 	}
 	scheme := SchemeFor(ecosystem)
-	all := analyse(scheme, candidates)
+	all := analyse(scheme, running, candidates)
 	if len(all) == 0 {
 		return ""
 	}

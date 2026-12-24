@@ -144,7 +144,7 @@ func explainHeld(out *Picks, open Picks) {
 
 // offered are the candidates that are not held now.
 func offered(ecosystem, scheme string, candidates []Candidate) []entry {
-	free, _ := releaseHeld(ecosystem, scheme, "", analyse(scheme, candidates), time.Now())
+	free, _ := releaseHeld(ecosystem, scheme, "", analyse(scheme, "", candidates), time.Now())
 	return free
 }
 
