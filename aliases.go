@@ -26,10 +26,12 @@ func resolveAliasGroups(ctx context.Context, q Querier, cveIds []string) (map[st
 		return uf.roots(), nil
 	}
 
+	// Both ends, because only such a pair joins two of the ids. Some advisories have
+	// hundreds of thousands of aliases, and reading them all runs out of time.
 	rows, err := q.Query(ctx, `
 		SELECT "primaryCveId", "aliasCveId"
 		FROM "CVEAlias"
-		WHERE "primaryCveId" = ANY($1) OR "aliasCveId" = ANY($1)`,
+		WHERE "primaryCveId" = ANY($1) AND "aliasCveId" = ANY($1)`,
 		cveIds,
 	)
 	if err != nil {
@@ -42,8 +44,6 @@ func resolveAliasGroups(ctx context.Context, q Querier, cveIds []string) (map[st
 		if err := rows.Scan(&primary, &alias); err != nil {
 			continue
 		}
-		// Union only when BOTH endpoints are in the matched set; an edge through
-		// a non-matched bridge node carries no package evidence for us.
 		if uf.has(primary) && uf.has(alias) {
 			uf.union(primary, alias)
 		}

@@ -301,6 +301,22 @@ func TestSuppress_AliasGroupAboveRange(t *testing.T) {
 	}
 }
 
+// Only a pair with both ends among the matched ids joins two of them, so the query asks
+// for no other: some advisories have a very large number of aliases.
+func TestAliasQueryNamesBothEnds(t *testing.T) {
+	q := &fakeQuerier{alias: [][]any{{"CVE-X", "GHSA-Y"}}}
+	groups, err := resolveAliasGroups(context.Background(), q, []string{"CVE-X", "GHSA-Y", "CVE-Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if groups["CVE-X"] != groups["GHSA-Y"] || groups["CVE-Z"] == groups["CVE-X"] {
+		t.Fatalf("groups = %v, want CVE-X with GHSA-Y and CVE-Z alone", groups)
+	}
+	if len(q.queries) != 1 || !strings.Contains(q.queries[0], `"primaryCveId" = ANY($1) AND "aliasCveId" = ANY($1)`) {
+		t.Fatalf("the alias query must ask for both ends: %v", q.queries)
+	}
+}
+
 // Same alias group, installed inside the range ⇒ GHSA-Y matches (specific),
 // CVE-X's wildcard is still suppressed.
 func TestSuppress_AliasGroupInRange(t *testing.T) {
