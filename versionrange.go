@@ -384,6 +384,16 @@ func endsBefore(eco, versionType, a, b string) bool {
 	return ok && cmp < 0
 }
 
+// startsAfter reports whether r is a range without an end that is known to start after
+// the installed version. A start that cannot be compared, a commit among them, is not.
+func startsAfter(r affRow, installed, eco string) bool {
+	if !rowIsOpenRange(r) || isZeroVer(r.version) || ver.IsCommitHash("npm", r.version) || strings.EqualFold(r.versionType, "git") {
+		return false
+	}
+	in, ok := ver.Within(eco, r.versionType, installed, r.version, "", "")
+	return ok && !in
+}
+
 // prodVerdict is the outcome for one CVEAffected product (affectedId).
 type prodVerdict int
 
@@ -396,13 +406,14 @@ const (
 
 // evaluateProduct applies the CVE 5.1 precedence to one product's rows:
 // exact-unaffected > exact-affected > range-unaffected > range-affected >
-// wildcard-affected > none.
+// wildcard-affected > before the start of an open range > none.
 func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string, string) {
 	var exactAffMethod, exactAffRange string
 	var rangeAffMethod, rangeAffRange, rangeAffUpper string
 	haveExactUnaff, haveExactAff := false, false
 	haveRangeUnaff, haveRangeAff := false, false
 	haveWildcardAff := false
+	beforeStart, unreadable := false, false
 
 	for _, r := range rows {
 		// "Unaffected from X on, never regressed" (a concrete start, lessThan "*"):
@@ -417,7 +428,11 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 			continue
 		}
 		if rowIsWildcard(r) {
-			if r.status == "affected" {
+			switch {
+			case r.status != "affected":
+			case startsAfter(r, installed, eco):
+				beforeStart = true
+			default:
 				haveWildcardAff = true
 			}
 			continue
@@ -447,8 +462,9 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 		if isZeroVer(lower) {
 			lower = ""
 		}
-		inRange, _ := ver.Within(eco, r.versionType, installed, lower, r.lessThan, r.lessThanOrEqual)
+		inRange, readable := ver.Within(eco, r.versionType, installed, lower, r.lessThan, r.lessThanOrEqual)
 		if !inRange {
+			unreadable = unreadable || !readable && r.status == "affected"
 			continue
 		}
 		switch effectiveRowStatus(installed, eco, r) {
@@ -480,6 +496,9 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 		return prodSpecific, rangeAffMethod, rangeAffRange
 	case haveWildcardAff:
 		return prodWildcard, "version-range:wildcard", "*"
+	case beforeStart && !unreadable:
+		// Below every match: a version before the start of one range can be inside another.
+		return prodUnaffected, "", ""
 	default:
 		return prodNone, "", ""
 	}

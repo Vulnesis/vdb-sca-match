@@ -169,3 +169,44 @@ func TestEvaluateProductNamesTheNearestFix(t *testing.T) {
 		t.Error("a bound that cannot be compared is not known to end first")
 	}
 }
+
+// "From X, no end" says nothing about the versions before X.
+func TestEvaluateProductBeforeAnOpenRange(t *testing.T) {
+	from2 := ar("affected", "semver", "2.0.0", "*", "")
+	branch := ar("affected", "semver", "1.0.0", "1.5.0", "")
+	const commit = "bbed8d28354e0a1b2c3d4e5f60718293a4b5c6d7"
+	for _, c := range []struct {
+		name, installed, eco string
+		rows                 []affRow
+		want                 prodVerdict
+	}{
+		{"before the start", "1.9.9", "npm", []affRow{from2}, prodUnaffected},
+		{"at the start", "2.0.0", "npm", []affRow{from2}, prodWildcard},
+		{"after the start", "9.0.0", "npm", []affRow{from2}, prodWildcard},
+		{"in another range", "1.2.0", "npm", []affRow{from2, branch}, prodSpecific},
+		{"in another range, listed first", "1.2.0", "npm", []affRow{branch, from2}, prodSpecific},
+		{"between the ranges", "1.7.0", "npm", []affRow{branch, from2}, prodUnaffected},
+		{"named exactly", "1.7.0", "npm", []affRow{from2, ar("affected", "semver", "1.7.0", "", "")}, prodSpecific},
+		{"in the first of two open ranges", "2.5.0", "npm", []affRow{from2, ar("affected", "semver", "3.0.0", "*", "")}, prodWildcard},
+		{"beside a bare wildcard", "1.0.0", "npm", []affRow{from2, ar("affected", "semver", "*", "", "")}, prodWildcard},
+		{"from zero", "1.0.0", "npm", []affRow{ar("affected", "semver", "0", "*", "")}, prodWildcard},
+		{"a pre-release of zero, from zero", "0.0.0-alpha", "npm", []affRow{ar("affected", "semver", "0", "*", "")}, prodWildcard},
+		{"from a zero with a pre-release", "0.0.0-alpha", "crates.io", []affRow{ar("affected", "semver", "0.0.0-0", "*", "")}, prodWildcard},
+		{"in a branch that starts the range", "1.2.7", "npm", []affRow{ar("affected", "semver", "1.2.x", "*", "")}, prodWildcard},
+		{"before a branch that starts the range", "1.1.9", "npm", []affRow{ar("affected", "semver", "1.2.x", "*", "")}, prodUnaffected},
+		{"installed cannot be compared", "main", "npm", []affRow{from2}, prodWildcard},
+		{"start cannot be compared", "1.0.0", "npm", []affRow{ar("affected", "semver", "next", "*", "")}, prodWildcard},
+		{"start is a commit", "1.0.0", "npm", []affRow{ar("affected", "git", commit, "*", "")}, prodWildcard},
+		{"start is a commit without its type", "1.0.0", "npm", []affRow{ar("affected", "", commit, "*", "")}, prodWildcard},
+		{"another range cannot be compared", "1.0.0", "npm", []affRow{from2, ar("affected", "semver", "0", "next", "")}, prodNone},
+		{"Debian epoch before the start", "2.0-1", "debian", []affRow{ar("affected", "deb", "1:1.0-1", "*", "")}, prodUnaffected},
+	} {
+		if got, _, _ := evaluateProduct(c.installed, c.eco, c.rows); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	cd := &cveData{products: map[string][]affRow{"p": {from2}}, productOrder: []string{"p"}}
+	if v, m, _ := evaluateCVE("1.0.0", "npm", cd); v != cveDrop {
+		t.Errorf("a record with only this range is no finding, not an unknown one: %v %s", v, m)
+	}
+}
