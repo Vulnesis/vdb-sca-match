@@ -48,15 +48,16 @@ var more = map[string]struct {
 
 // sameAs are ecosystem names that share the advisories of another one.
 var sameAs = map[string]string{
-	"actions":         "github-actions",
-	"chainguard":      "wolfi",
-	"container":       "dockerhub",
-	"docker":          "dockerhub",
-	"githubactions":   "github-actions",
-	"go-dev":          "go",
-	"homebrew-bottle": "homebrew",
-	"homebrew-cask":   "homebrew",
-	"oci":             "dockerhub",
+	"actions":          "github-actions",
+	"chainguard":       "wolfi",
+	"container":        "dockerhub",
+	"docker":           "dockerhub",
+	"githubactions":    "github-actions",
+	"go-dev":           "go",
+	"homebrew-bottle":  "homebrew",
+	"homebrew-cask":    "homebrew",
+	"oci":              "dockerhub",
+	"vscode-extension": "vscode",
 }
 
 var urlRegistry, vendorRegistry = index()
