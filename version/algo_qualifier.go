@@ -47,15 +47,30 @@ var (
 	mvnStartsWith = regexp.MustCompile(`^[0-9]`)
 )
 
+// jenkinsCommit ends the version of a Jenkins plugin: 720.v3f6decef43ea_. Its letters are those of a
+// commit and no qualifier, such as "ea" or "b4".
+var jenkinsCommit = regexp.MustCompile(`\.v[0-9a-f_]{12,}$`)
+
+// mavenVersion drops a leading v before a digit: http4k released v6.4.1.0 and later 6.9.2.0.
+func mavenVersion(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) > 1 && (v[0] == 'v' || v[0] == 'V') && v[1] >= '0' && v[1] <= '9' {
+		return v[1:]
+	}
+
+	return v
+}
+
 // mavenStability applies the stable-release rule shared by Maven, Gradle, Ivy
 // and Coursier. Unknown qualifiers (dev, ea, preview, nightly, canary) sort ABOVE
 // the release in Maven, which is why the ordering alone cannot be trusted to
 // keep them out.
 func mavenStability(v string) (bool, bool, []string) {
-	lv := strings.ToLower(strings.TrimSpace(v))
+	lv := strings.ToLower(mavenVersion(v))
 	if !mvnStartsWith.MatchString(lv) {
 		return unparseable()
 	}
+	lv = jenkinsCommit.ReplaceAllString(lv, "")
 	var reasons []string
 	if mvnTimestamp.MatchString(lv) {
 		reasons = append(reasons, ReasonSnapshot)
@@ -94,14 +109,15 @@ func mavenStability(v string) (bool, bool, []string) {
 type mavenAlgo struct{}
 
 func (mavenAlgo) compare(a, b string) (int, bool) {
-	if !mvnStartsWith.MatchString(strings.TrimSpace(a)) || !mvnStartsWith.MatchString(strings.TrimSpace(b)) {
+	a, b = mavenVersion(a), mavenVersion(b)
+	if !mvnStartsWith.MatchString(a) || !mvnStartsWith.MatchString(b) {
 		return 0, false
 	}
-	va, err := mvn.NewVersion(strings.TrimSpace(a))
+	va, err := mvn.NewVersion(a)
 	if err != nil {
 		return 0, false
 	}
-	vb, err := mvn.NewVersion(strings.TrimSpace(b))
+	vb, err := mvn.NewVersion(b)
 	if err != nil {
 		return 0, false
 	}

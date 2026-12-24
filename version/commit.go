@@ -45,6 +45,10 @@ func IsRelease(ecosystem, v string) bool {
 	return ok
 }
 
+// NumbersReleases reports whether the registry publishes under version numbers. Elsewhere, as in a
+// Linux distribution or for GitHub Actions, a hyphen or a word says nothing about a pre-release.
+func NumbersReleases(ecosystem string) bool { return releaseSchemes[SchemeFor(ecosystem)] }
+
 // CanPick reports whether v may be a pick or a recommendation. In a registry that publishes under
 // version numbers it must have an order: a version without one, such as a commit with a dot behind
 // it or "2023-01-25", is above or below nothing, so no range can say anything about it.

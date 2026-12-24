@@ -9,8 +9,9 @@ var (
 	threeNumbers = regexp.MustCompile(`^v?([0-9]+)\.[0-9]+\.[0-9]+`)
 	pathMajorR   = regexp.MustCompile(`/v([2-9]|[1-9][0-9]+)(/|$)`)
 	gopkgMajorR  = regexp.MustCompile(`^gopkg\.in/(?:[^/]+/)?[^/]+\.v([0-9]+)(?:-unstable)?(?:/|$)`)
-	// mavenTrain is a release named by a word, as Spring Cloud did: Hoxton.SR12, Finchley.RELEASE.
-	mavenTrain = regexp.MustCompile(`(?i)^[a-z]+[.-](SR[0-9]+|SP[0-9]+|RELEASE|GA|FINAL)$`)
+	// mavenTrain is a release named by a word, as Spring Cloud did (Hoxton.SR12, Finchley.RELEASE), or
+	// by a version with a v in front, as the Google APIs do (v1-rev20220404-1.32.1).
+	mavenTrain = regexp.MustCompile(`(?i)^v[0-9]|^[a-z]+[.-](SR[0-9]+|SP[0-9]+|RELEASE|GA|FINAL)$`)
 )
 
 // CanPickOf is CanPick for a version of the package pkg. A Go module has its major version in its

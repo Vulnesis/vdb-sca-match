@@ -31,6 +31,7 @@ func TestCanPickOf(t *testing.T) {
 		{"npm", "github.com/docker/docker", "29.3.1", true},
 		{"maven", "org.springframework.cloud:spring-cloud-dependencies", "Hoxton.SR12", true},
 		{"maven", "org.springframework.cloud:spring-cloud-dependencies", "Finchley.RELEASE", true},
+		{"maven", "com.google.apis:google-api-services-drive", "v3-rev20220815-2.0.0", true},
 		{"maven", "org.example:a", "main-118", false},
 		{"maven", "org.example:a", "submission", false},
 	} {
@@ -56,5 +57,38 @@ func TestAPlaceholderIsNeverPicked(t *testing.T) {
 	}
 	if p := Pick("pypi", "", []Candidate{{Version: "0", PublishedAtMs: &ms}}); p.Latest != "0" {
 		t.Errorf("a real release: %+v", p)
+	}
+}
+
+func TestTheCommitOfAJenkinsPluginIsNoQualifier(t *testing.T) {
+	for v, stable := range map[string]bool{
+		"720.v3f6decef43ea_": true, "719.v80e905ef14eb_": true, "1175.1180.v36a_3fb_2dec9c": true, "6.800.v71307ca_b_986b": true, "337.v1b_04ea_4df7c8": true,
+		"9.4.43.v20210629": true, "2.4.0-rc1290.v17eb_4b_2d1c56": false, "1.0-ea4": false, "1.0-b2": false,
+	} {
+		if got := Classify("maven", v).Stable; got != stable {
+			t.Errorf("%s: stable %v", v, got)
+		}
+	}
+}
+
+func TestNumbersReleases(t *testing.T) {
+	for eco, want := range map[string]bool{"npm": true, "golang": true, "maven": true, "aur": false, "chainguard": false, "wolfi": false, "alpine": false, "github-actions": false, "docker": false} {
+		if got := NumbersReleases(eco); got != want {
+			t.Errorf("%s: %v", eco, got)
+		}
+	}
+}
+
+func TestAMavenVersionWithALeadingV(t *testing.T) {
+	for _, p := range [][2]string{{"v6.4.1.0", "6.9.2.0"}, {"6.4.1.0", "v6.9.2.0"}, {"v1-rev20220404-1.32.1", "v3-rev20220815-2.0.0"}, {"v1.0-rc1", "1.0"}} {
+		if c, ok := Order("maven", p[0], p[1]); !ok || c != -1 {
+			t.Errorf("%s before %s: %d %v", p[0], p[1], c, ok)
+		}
+	}
+	if c, ok := Order("maven", "v1.2.3", "1.2.3"); !ok || c != 0 {
+		t.Errorf("a leading v makes another version: %d %v", c, ok)
+	}
+	if Classify("maven", "v1.0-rc1").Stable || !Classify("maven", "v1.0").Stable {
+		t.Error("a leading v hides what the version is")
 	}
 }
