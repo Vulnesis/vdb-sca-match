@@ -1,6 +1,9 @@
 package match
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func sp(s string) *string { return &s }
 
@@ -147,5 +150,22 @@ func TestBuildRangeString(t *testing.T) {
 		if got := buildRangeString(c.versionValue, c.lessThan, c.lessThanOrEqual); got != c.want {
 			t.Errorf("buildRangeString = %q, want %q", got, c.want)
 		}
+	}
+}
+
+// A version inside several ranges is answered with the one that ends first, in
+// whatever order the rows come.
+func TestEvaluateProductNamesTheNearestFix(t *testing.T) {
+	near, far := ar("affected", "semver", "1.0.0", "1.8.4", ""), ar("affected", "semver", "0", "2.3.0", "")
+	for _, rows := range [][]affRow{{near, far}, {far, near}} {
+		if v, _, rng := evaluateProduct("1.5.0", "npm", rows); v != prodSpecific || !strings.HasSuffix(rng, "<1.8.4") {
+			t.Errorf("%v %q", v, rng)
+		}
+		if v, _, rng := evaluateProduct("2.0.0", "npm", rows); v != prodSpecific || !strings.HasSuffix(rng, "<2.3.0") {
+			t.Errorf("past the near fix: %v %q", v, rng)
+		}
+	}
+	if endsBefore("npm", "semver", "next-release", "2.3.0") {
+		t.Error("a bound that cannot be compared is not known to end first")
 	}
 }

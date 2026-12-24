@@ -378,6 +378,12 @@ func evaluateCVE(installed, eco string, cd *cveData) (cveVerdict, string, string
 	}
 }
 
+// endsBefore reports whether the bound a is known to be below the bound b.
+func endsBefore(eco, versionType, a, b string) bool {
+	cmp, ok := ver.Compare(eco, versionType, a, b)
+	return ok && cmp < 0
+}
+
 // prodVerdict is the outcome for one CVEAffected product (affectedId).
 type prodVerdict int
 
@@ -393,7 +399,7 @@ const (
 // wildcard-affected > none.
 func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string, string) {
 	var exactAffMethod, exactAffRange string
-	var rangeAffMethod, rangeAffRange string
+	var rangeAffMethod, rangeAffRange, rangeAffUpper string
 	haveExactUnaff, haveExactAff := false, false
 	haveRangeUnaff, haveRangeAff := false, false
 	haveWildcardAff := false
@@ -449,8 +455,10 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 		case "unaffected":
 			haveRangeUnaff = true
 		case "affected":
-			if !haveRangeAff {
-				haveRangeAff = true
+			// Of several ranges that hold the installed version, the one that ends first
+			// names the fix of its own branch.
+			if upper := r.lessThan + r.lessThanOrEqual; !haveRangeAff || endsBefore(eco, r.versionType, upper, rangeAffUpper) {
+				haveRangeAff, rangeAffUpper = true, upper
 				if r.lessThan != "" {
 					rangeAffMethod = "version-range:lessThan"
 				} else {
