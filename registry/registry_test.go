@@ -29,11 +29,22 @@ var rows = []struct{ url, vendor, want string }{
 	{"https://github.com/marketplace?type=actions", "tj-actions", "github-actions"},
 	{"", "GitHub Actions", "github-actions"},
 	{"https://registry.terraform.io", "hashicorp", "terraform"},
-	{"", "terraform", ""},                  // the product
-	{"", "github.com", ""},                 // where a Go module is hosted
-	{"https://bitnami.com", "Bitnami", ""}, // an address we do not know
-	{"https://bitnami.com", "npm", ""},
-	{"", "TuxCare:npm", ""}, // their own builds, not npm's
+	{"", "terraform", ""},              // the product
+	{"", "github.com", ""},             // where a Go module is hosted
+	{"https://example.com", "npm", ""}, // an address we do not know
+	{"https://bitnami.com", "Bitnami", "bitnami"},
+	{"https://bitnami.com", "npm", "bitnami"},
+	{"", "Bitnami", "bitnami"},
+	{"", "DHI", "dhi"},
+	{"", "Azure Linux:3", "azurelinux"},
+	{"pkg:rpm/mageia/kernel?arch=source&distro=mageia-8", "Mageia", "mageia"},
+	{"", "Mageia:9", "mageia"},
+	{"https://conan.io", "ConanCenter", "conan"},
+	{"", "TuxCare:npm", ""}, // their build of npm's package
+	{"", "Echo:PyPi", ""},
+	{"", "TuxCare:Ubuntu:18.04", "tuxcare"},
+	{"", "Echo", "echo"},
+	{"", "djangoproject", ""}, // the maker of the software
 	{"", "unknown", ""},
 	{"", "", ""},
 	{"", "o'brien", ""},
@@ -53,7 +64,8 @@ func TestName(t *testing.T) {
 		"homebrew-cask": "homebrew", "homebrew-bottle": "homebrew", "chainguard": "wolfi", "PyPI": "pypi",
 		"docker": "dockerhub", "oci": "dockerhub", "container": "dockerhub", "actions": "github-actions",
 		"githubactions": "github-actions", "github-actions": "github-actions", "terraform": "terraform", "deb": "",
-		"conda": "", "helm": "", "vulnesis": "", "": "",
+		"conda": "", "helm": "", "bitnami": "", "tuxcare": "", "mageia": "", // a caller keeps every row for these
+		"vulnesis": "", "": "",
 	} {
 		if got := Name(in); got != want {
 			t.Errorf("Name(%q) = %q, want %q", in, got, want)
@@ -79,7 +91,7 @@ func TestTablesDoNotOverlap(t *testing.T) {
 	for _, table := range []map[string]struct {
 		URLs    []string
 		Vendors []string
-	}{Evidence, more} {
+	}{Evidence, more, builders} {
 		for eco, ev := range table {
 			for _, k := range append(append([]string{}, ev.URLs...), ev.Vendors...) {
 				if k != strings.TrimRight(strings.ToLower(k), "/") {
@@ -123,6 +135,9 @@ func TestOfSQLMatchesOf(t *testing.T) {
 	check(nil, "npm", "", "npm")
 	for u := range urlRegistry {
 		check(strings.ToUpper(u)+"/", "x", strings.ToUpper(u)+"/", "x")
+	}
+	for v := range wholeVendor {
+		check("", strings.ToUpper(v), "", strings.ToUpper(v))
 	}
 	for v := range vendorRegistry {
 		check("", strings.ToUpper(v)+":1", "", strings.ToUpper(v)+":1")

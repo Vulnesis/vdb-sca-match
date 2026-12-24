@@ -46,6 +46,51 @@ var more = map[string]struct {
 	"terraform":      {URLs: []string{"https://registry.terraform.io"}},
 }
 
+// builders are distributions and image makers that publish advisories about
+// their own builds of software: Bitnami's "redis" is the server, not PyPI's
+// client. Of names them, so that a caller can tell such a row from one that says
+// nothing. Name does not know them, and the scan matcher does not read this table.
+var builders = map[string]struct {
+	URLs    []string
+	Vendors []string
+}{
+	"alpaquita":  {Vendors: []string{"alpaquita"}},
+	"azurelinux": {Vendors: []string{"azure linux"}},
+	"bellsoft":   {Vendors: []string{"bellsoft hardened containers"}},
+	"bitnami":    {URLs: []string{"https://bitnami.com"}, Vendors: []string{"bitnami"}},
+	"cleanstart": {Vendors: []string{"cleanstart"}},
+	"conan":      {URLs: []string{"https://conan.io"}, Vendors: []string{"conancenter"}},
+	"dhi":        {URLs: []string{"https://dhi.docker.com"}, Vendors: []string{"dhi"}},
+	"echo":       {Vendors: []string{"echo"}},
+	"mageia":     {Vendors: []string{"mageia"}},
+	"minimos":    {Vendors: []string{"minimos"}},
+	"opam":       {Vendors: []string{"opam"}},
+	"openeuler":  {Vendors: []string{"openeuler"}},
+	"opensuse":   {Vendors: []string{"opensuse"}},
+	"oss-fuzz":   {URLs: []string{"https://google.github.io/oss-fuzz"}, Vendors: []string{"oss-fuzz"}},
+	"tuxcare":    {Vendors: []string{"tuxcare"}},
+}
+
+// wholeVendor are vendors that are read whole, not up to the colon.
+//
+// TuxCare and Echo also patch packages of a registry: "TuxCare:PyPI" is about their
+// build of PyPI's package, with their own version numbers. That is neither PyPI's
+// row nor one of another product, so it stays unknown and a caller keeps it.
+// "VSCode:https://open-vsx.org" is how OSV names Open VSX in a record without an
+// address.
+var wholeVendor = map[string]string{
+	"echo:maven":                  "",
+	"echo:npm":                    "",
+	"echo:pypi":                   "",
+	"tuxcare:maven":               "",
+	"tuxcare:npm":                 "",
+	"tuxcare:pypi":                "",
+	"vscode:https://open-vsx.org": "openvsx",
+}
+
+// mageiaPURL starts the address of Mageia's own records, one per package.
+const mageiaPURL = "pkg:rpm/mageia/"
+
 // sameAs are ecosystem names that share the advisories of another one.
 var sameAs = map[string]string{
 	"actions":         "github-actions",
@@ -61,15 +106,12 @@ var sameAs = map[string]string{
 
 var urlRegistry, vendorRegistry = index()
 
-// openVSXVendor is how OSV names Open VSX in a record without an address.
-const openVSXVendor = "VSCode:https://open-vsx.org"
-
 func index() (urls, vendors map[string]string) {
 	urls, vendors = map[string]string{}, map[string]string{}
 	for _, table := range []map[string]struct {
 		URLs    []string
 		Vendors []string
-	}{Evidence, more} {
+	}{Evidence, more, builders} {
 		for eco, ev := range table {
 			for _, u := range ev.URLs {
 				urls[u] = eco
@@ -116,12 +158,16 @@ func NoSingle(purlType string) bool { return distroTypes[Canonical(purlType)] }
 // leaves the row unknown.
 func Of(collectionURL, vendor string) string {
 	if u := strings.TrimRight(strings.ToLower(collectionURL), "/"); u != "" {
+		if strings.HasPrefix(u, mageiaPURL) {
+			return "mageia"
+		}
 		return urlRegistry[u]
 	}
-	if strings.EqualFold(vendor, openVSXVendor) {
-		return "openvsx"
+	whole := strings.ToLower(vendor)
+	if eco, ok := wholeVendor[whole]; ok {
+		return eco
 	}
-	v, _, _ := strings.Cut(strings.ToLower(vendor), ":")
+	v, _, _ := strings.Cut(whole, ":")
 	return vendorRegistry[v]
 }
 
@@ -129,9 +175,17 @@ func Of(collectionURL, vendor string) string {
 // is constant text without placeholders.
 func OfSQL(ref string) string {
 	url := `rtrim(lower(COALESCE(` + ref + `."collectionURL", '')), '/')`
-	vendor := `split_part(lower(COALESCE(` + ref + `.vendor, '')), ':', 1)`
-	return `(CASE WHEN ` + url + ` <> '' THEN ` + caseOf(url, urlRegistry) +
-		` WHEN lower(` + ref + `.vendor) = ` + quote(strings.ToLower(openVSXVendor)) + ` THEN 'openvsx' ELSE ` + caseOf(vendor, vendorRegistry) + ` END)`
+	whole := `lower(COALESCE(` + ref + `.vendor, ''))`
+	vendor := `split_part(` + whole + `, ':', 1)`
+	wholes := make([]string, 0, len(wholeVendor))
+	for v := range wholeVendor {
+		wholes = append(wholes, quote(v))
+	}
+	sort.Strings(wholes)
+	return `(CASE WHEN starts_with(` + url + `, ` + quote(mageiaPURL) + `) THEN 'mageia'` +
+		` WHEN ` + url + ` <> '' THEN ` + caseOf(url, urlRegistry) +
+		` WHEN ` + whole + ` IN (` + strings.Join(wholes, ", ") + `) THEN ` + caseOf(whole, wholeVendor) +
+		` ELSE ` + caseOf(vendor, vendorRegistry) + ` END)`
 }
 
 // caseOf maps the value of expr through m, and anything else to ”.
