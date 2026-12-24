@@ -209,3 +209,36 @@ func TestACallerWithoutScansHoldsNothing(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 }
+
+func TestTheRunningVersionIsNeverHeld(t *testing.T) {
+	fresh := release("2.0.0", ScanUnfinished, time.Hour)
+	fresh.Exposed = true
+	fresh.PublishedAtMs = fresh.DiscoveredAtMs
+	for _, running := range []string{"2.0.0", "2.0"} { // PyPI: one release
+		p := PickAt("pypi", running, []Candidate{release("1.0.0", ScanClean, 0), fresh}, holdNow)
+		if len(p.Held) != 0 || len(p.Rolling) != 1 || p.Rolling[0] != "2.0.0" {
+			t.Errorf("running %s: held %v, rolling %v", running, p.Held, p.Rolling)
+		}
+	}
+	if p := PickAt("pypi", "1.0.0", []Candidate{release("1.0.0", ScanClean, 0), fresh}, holdNow); len(p.Held) != 1 {
+		t.Errorf("another version runs: held %v", p.Held)
+	}
+}
+
+// Nothing left is not the same as nothing that qualifies.
+func TestTheReasonsWhenEveryVersionIsHeld(t *testing.T) {
+	in := []Candidate{release("1.0.0", ScanUnfinished, 2*time.Hour), release("1.1.0", ScanUnfinished, time.Hour)}
+	for i := range in {
+		in[i].PublishedAtMs = nil
+	}
+	p := PickAt("npm", "", in, holdNow)
+	want := map[string]string{"latest": ReasonScanPending, "safest": ReasonScanPending, "stable": "no-running-version", "rolling": "no-dates"}
+	for name, reason := range want {
+		if p.Reasons[name] != reason {
+			t.Errorf("%s: %q, want %q", name, p.Reasons[name], reason)
+		}
+	}
+	if p := PickAt("npm", "0.9.0", in, holdNow); p.Reasons["stable"] != ReasonScanPending || p.StableHeld != "1.1.0" {
+		t.Errorf("stable: %q, held %q", p.Reasons["stable"], p.StableHeld)
+	}
+}

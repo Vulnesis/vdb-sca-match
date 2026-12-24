@@ -73,11 +73,11 @@ func HeldUntil(ecosystem string, c Candidate, now time.Time) (time.Time, bool) {
 }
 
 // releaseHeld splits the entries in those that may be picked and those that are held. The
-// running version is never held while nothing is known against it: it is installed already,
-// and holding it would only move somebody to an older one.
+// running version is never held, also when it is vulnerable: it is installed already, and
+// nobody is helped by an answer that hides it.
 func releaseHeld(ecosystem, scheme, running string, all []entry, now time.Time) (free []entry, held []Held) {
 	for _, e := range all {
-		if until, wait := HeldUntil(ecosystem, e.Candidate, now); wait && (e.Exposed || !sameVersion(scheme, e.Version, running)) {
+		if until, wait := HeldUntil(ecosystem, e.Candidate, now); wait && !sameVersion(scheme, e.Version, running) {
 			held = append(held, Held{Version: e.Version, Reason: ReasonScanPending, Until: until})
 			continue
 		}
@@ -117,8 +117,8 @@ func pickSafest(scheme, running string, entries []entry, highest string, orderab
 	return highest
 }
 
-// explainHeld gives a pick that is empty only because of the hold its reason; open is
-// what the picks would be without it.
+// explainHeld gives an empty pick its reason: the hold, or, when it would be empty without
+// the hold too, the reason it has then. open is what the picks would be without it.
 func explainHeld(out *Picks, open Picks) {
 	for _, p := range []struct {
 		name  string
@@ -132,8 +132,12 @@ func explainHeld(out *Picks, open Picks) {
 		{"rollingPrevDay", len(out.RollingPrevDay) == 0, len(open.RollingPrevDay) > 0},
 		{"rollingPrevSemver", out.RollingPrevSemver == "", open.RollingPrevSemver != ""},
 	} {
-		if p.empty && p.open {
+		switch why := open.Reasons[p.name]; {
+		case !p.empty:
+		case p.open:
 			out.Reasons[p.name] = ReasonScanPending
+		case why != "":
+			out.Reasons[p.name] = why
 		}
 	}
 }
