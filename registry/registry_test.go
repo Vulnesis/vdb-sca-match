@@ -19,6 +19,8 @@ var rows = []struct{ url, vendor, want string }{
 	{"https://pypi.python.org", "PyPI", "pypi"},
 	{"", "PyPI", "pypi"},
 	{"", "Debian:14", "debian"},
+	{"", "VSCode:https://open-vsx.org", "openvsx"},
+	{"", "VSCode", "vscode"},
 	{"", "crates.io", "cargo"},
 	{"https://images.chainguard.dev", "chainguard", "wolfi"},
 	{"https://aur.archlinux.org", "aur", "aur"},

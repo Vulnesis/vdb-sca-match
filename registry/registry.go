@@ -61,6 +61,9 @@ var sameAs = map[string]string{
 
 var urlRegistry, vendorRegistry = index()
 
+// openVSXVendor is how OSV names Open VSX in a record without an address.
+const openVSXVendor = "VSCode:https://open-vsx.org"
+
 func index() (urls, vendors map[string]string) {
 	urls, vendors = map[string]string{}, map[string]string{}
 	for _, table := range []map[string]struct {
@@ -115,6 +118,9 @@ func Of(collectionURL, vendor string) string {
 	if u := strings.TrimRight(strings.ToLower(collectionURL), "/"); u != "" {
 		return urlRegistry[u]
 	}
+	if strings.EqualFold(vendor, openVSXVendor) {
+		return "openvsx"
+	}
 	v, _, _ := strings.Cut(strings.ToLower(vendor), ":")
 	return vendorRegistry[v]
 }
@@ -125,7 +131,7 @@ func OfSQL(ref string) string {
 	url := `rtrim(lower(COALESCE(` + ref + `."collectionURL", '')), '/')`
 	vendor := `split_part(lower(COALESCE(` + ref + `.vendor, '')), ':', 1)`
 	return `(CASE WHEN ` + url + ` <> '' THEN ` + caseOf(url, urlRegistry) +
-		` ELSE ` + caseOf(vendor, vendorRegistry) + ` END)`
+		` WHEN lower(` + ref + `.vendor) = ` + quote(strings.ToLower(openVSXVendor)) + ` THEN 'openvsx' ELSE ` + caseOf(vendor, vendorRegistry) + ` END)`
 }
 
 // caseOf maps the value of expr through m, and anything else to ”.
