@@ -1,6 +1,6 @@
 # Suppression engine (`suppression/`)
 
-Last Updated: 2026-11-02
+Last Updated: 2026-12-24
 
 One engine decides which suppression rules cover which findings, for every service that
 writes a `Finding` row: vdb-api (`/v2/cli.*`), vdb-site (console, uploads, integrations),
@@ -53,6 +53,10 @@ ingested from; with no repository it is org-wide, still limited to its vulnerabi
   `reviewState = pending`.
 - A `vulnetix:suppression/uuid` marker the org owns links the statement to that rule instead
   of creating one, so re-ingesting a Vulnesis VEX adds a `link` audit row and nothing else.
+- A product named without a usable purl (hashes only, a CPE, an undefined bom-ref, a malformed
+  purl) creates no rule, writes no evidence and supersedes nothing. `IngestResult.UnmatchedProducts`
+  counts these names so the caller can tell the user. Only a statement that names no product at
+  all covers its vulnerability in every package.
 - A newer statement (by statement timestamp) supersedes an older VEX rule for the same
   vulnerability, purl base and repository, whatever order they arrive in. VEX never
   supersedes `console`, `cli`, `cli_ignore`, `nosec` or `bulk` rules, nor a rule that came

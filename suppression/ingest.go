@@ -16,6 +16,10 @@ import (
 // The file itself is in S3 when the caller stored it.
 const maxDocumentJSON = 4 << 20
 
+// maxUnmatchedNames caps IngestResult.UnmatchedNames. A CSAF document can name
+// thousands of products without a purl.
+const maxUnmatchedNames = 10
+
 // IngestInput is one VEX document arriving from any source.
 type IngestInput struct {
 	OrgID string
@@ -60,6 +64,11 @@ type IngestResult struct {
 	Triaged int
 	// Applied counts findings the new rules now cover.
 	Applied int
+	// UnmatchedProducts counts the products the document names without a usable
+	// purl. Nothing was created or written for them, because no finding can be
+	// compared with them. UnmatchedNames holds the first maxUnmatchedNames.
+	UnmatchedProducts int
+	UnmatchedNames    []string
 	// FollowUps is the finding work left for RunFollowUps, in the order it
 	// would otherwise have run. Empty unless IngestInput.DeferFindingWork.
 	FollowUps []FollowUp
@@ -128,6 +137,7 @@ func (e *Engine) Ingest(ctx context.Context, db Beginner, in IngestInput) (Inges
 	}
 	var audit []AuditEntry
 	var toApply []string
+	unmatched := map[string]bool{}
 
 	for _, s := range doc.Statements {
 		d := vexrules.Classify(s)
@@ -167,6 +177,17 @@ func (e *Engine) Ingest(ctx context.Context, db Beginner, in IngestInput) (Inges
 			res.Linked = append(res.Linked, linked)
 			audit = append(audit, AuditEntry{OrgID: in.OrgID, SuppressionUuid: linked, Action: "link", OpenVexUuid: res.OpenVexUuid, ToValue: s.Ref})
 			continue
+		}
+
+		for _, name := range vexrules.UnmatchedProducts(s) {
+			if unmatched[name] {
+				continue
+			}
+			unmatched[name] = true
+			res.UnmatchedProducts++
+			if len(res.UnmatchedNames) < maxUnmatchedNames {
+				res.UnmatchedNames = append(res.UnmatchedNames, name)
+			}
 		}
 
 		rules := vexrules.StatementRules(s, d, repo)
@@ -370,6 +391,10 @@ func writeEvidenceTriage(ctx context.Context, tx pgx.Tx, orgID string, s vexrule
 	if state == "" {
 		return 0, nil
 	}
+	rules := vexrules.StatementRules(s, vexrules.Disposition{Rule: true, Active: true}, repo)
+	if len(rules) == 0 {
+		return 0, nil // it names only products without a usable purl
+	}
 	ids := []string{strings.ToLower(s.VulnID)}
 	for _, a := range s.Aliases {
 		ids = append(ids, strings.ToLower(a))
@@ -382,7 +407,6 @@ func writeEvidenceTriage(ctx context.Context, tx pgx.Tx, orgID string, s vexrule
 	if err != nil {
 		return 0, err
 	}
-	rules := vexrules.StatementRules(s, vexrules.Disposition{Rule: true, Active: true}, repo)
 	b := &pgx.Batch{}
 	n := 0
 	for _, f := range findings {

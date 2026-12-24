@@ -6,7 +6,7 @@ package suppression
 //	  go test ./suppression/ -run DB -v
 //
 // It loads testdata/schema.sql (the pre-migration tables), seeds legacy rows,
-// then applies the real saas migration from ../saas so the backfill is tested
+// then applies the real saas migration from ../aws-postgres so the backfill is tested
 // too. Skipped when the variable is unset.
 
 import (
@@ -22,7 +22,7 @@ import (
 	"github.com/Vulnetix/vdb-cyclonedx/vexrules"
 )
 
-const migrationPath = "../../saas/prisma/migrations/20261217000000_suppression_provenance/migration.sql"
+const migrationPath = "../../aws-postgres/prisma/migrations/20261217000000_suppression_provenance/migration.sql"
 
 type fakePutter struct {
 	mu   sync.Mutex
@@ -68,7 +68,7 @@ func setupDB(t *testing.T) *pgxpool.Pool {
 	`)
 	data, err := os.ReadFile(filepath.Clean(migrationPath))
 	if err != nil {
-		t.Skipf("saas migration not found next to vdb-sca-match: %v", err)
+		t.Skipf("aws-postgres migration not found next to vdb-sca-match: %v", err)
 	}
 	mustExec(t, pool, string(data))
 	// The migration is idempotent: a second run must not fail or duplicate.
