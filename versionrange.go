@@ -75,10 +75,23 @@ type cveData struct {
 }
 
 // versionRangeCVELimit bounds the vulnerabilities that are checked for one package, the most recently
-// published first. The packages of a language registry stay far below it. Those of a distribution do
-// not: Debian 12 has about 15,000 for linux and 5,700 for chromium. The older ones are not checked, and
+// published first. The packages of a language registry stay far below it. A project such as linux does
+// not, when it is asked for without an ecosystem: the older ones are not checked, and
 // Dependency.Unchecked says how many. It is a variable for the tests.
 var versionRangeCVELimit = 2000
+
+// versionRangeLimit is the SQL limit of a lookup. A distribution's own records for one release are read
+// whole: Debian 12 has about 15,000 for linux, and half of those that affect its current kernel are not
+// among the newest 2,000. Without a release the records of all releases would be read, so the limit
+// stays, except for Arch and Wolfi, which have no releases.
+func versionRangeLimit(dep Dependency) string {
+	distro := CanonicalEcosystem(dep.Ecosystem)
+	if distributions[distro] && (strings.TrimSpace(dep.Release) != "" || distro == "arch" || distro == "wolfi") {
+		return "ALL"
+	}
+
+	return strconv.Itoa(versionRangeCVELimit)
+}
 
 // matchVersionRange queries CVEAffected + CVEAffectedVersion for candidates keyed
 // by package name and ecosystem, then decides affected status per CVE using the
@@ -86,7 +99,7 @@ var versionRangeCVELimit = 2000
 // suppression, and lower-bound/segment-wildcard/changes[] handling. It also
 // returns per-cveId affectedFacts for the alias-collated wildcard suppression in
 // MatchDependency. The inner subquery bounds the candidate set to
-// versionRangeCVELimit distinct CVEs (most-recently-published first); a CVE's
+// versionRangeLimit distinct CVEs (most-recently-published first); a CVE's
 // version rows are never truncated mid-product because the outer query
 // re-selects every row for the surviving cveIds.
 // versionRangeEcoClauses builds the ecosystem-scoping predicate for the
@@ -189,12 +202,13 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	if strings.EqualFold(strings.TrimSpace(dep.Ecosystem), "github") {
 		nameA, nameAI, outerEco, innerEco, args = githubClauses(dep)
 	}
-	// The inner subquery bounds the candidate set to versionRangeCVELimit
+	// The inner subquery bounds the candidate set to versionRangeLimit
 	// distinct CVEs, ordered by most-recent publish date so a package with more
 	// advisories than the cap keeps the CVEs relevant to current versions rather
 	// than the lexicographically-first (oldest) ones. GROUP BY (not DISTINCT)
 	// lets us ORDER BY MAX(datePublished); a CVE's version rows are still whole
 	// because the outer query re-selects all rows for the surviving cveIds.
+	limit := versionRangeLimit(dep)
 	rows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT a."cveId", a.uuid, a.source, v.status, v."versionType",
 		       v.version, v."lessThan", v."lessThanOrEqual", v."isValidVersion", v.changes, COALESCE(a."vendor", ''), c.total::text
@@ -207,7 +221,7 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		      AND %s
 		    GROUP BY ai."cveId"
 		    ORDER BY MAX(cmi."datePublished") DESC NULLS LAST
-		    LIMIT %d
+		    LIMIT %s
 		) c
 		JOIN "CVEAffected" a ON a."cveId" = c."cveId"
 		JOIN "CVEMetadata" cm ON cm."cveId" = a."cveId" AND cm.source = a.source
@@ -217,7 +231,7 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		  AND UPPER(COALESCE(cm.state, 'PUBLISHED')) NOT IN ('REJECTED', 'WITHDRAWN')
 		  AND %s
 		ORDER BY a."cveId", a.uuid`,
-		nameAI, innerEco, notWithdrawnSQL(`ai."cveId"`), versionRangeCVELimit,
+		nameAI, innerEco, notWithdrawnSQL(`ai."cveId"`), limit,
 		nameA, outerEco, notWithdrawnSQL(`a."cveId"`)),
 		args...,
 	)
@@ -319,7 +333,7 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	if n, _ := strconv.Atoi(total); n > versionRangeCVELimit {
+	if n, _ := strconv.Atoi(total); limit != "ALL" && n > versionRangeCVELimit {
 		left := n - versionRangeCVELimit
 		log.Printf("[match] %s %s: %d of %d vulnerabilities were not checked (limit %d)", dep.Ecosystem, dep.Key, left, n, versionRangeCVELimit)
 		if dep.Unchecked != nil {
