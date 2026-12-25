@@ -1082,6 +1082,10 @@ func TestAnUnreadEndStaysOpen(t *testing.T) {
 		{"a list without spaces", "2.0.5", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0,2.1.0")}},
 		{"behind a list", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0,2.1.0")}},
 		{"behind a list, beside all versions", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0,2.1.0"), vr("CVE-1", "p", "affected", "*", nil)}},
+		// Behind the list its range has a plain end, and closes an unread one whose start it holds.
+		{"beside a list from before", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("CVE-1", "p", "affected", "0.5.0", "2.0.0,2.1.0")}},
+		{"beside a list from later", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("CVE-1", "p", "affected", "1.5.0", "2.0.0,2.1.0")}},
+		{"beside a list, between its entries", "2.0.5", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("CVE-1", "p", "affected", "0.5.0", "2.0.0,2.1.0")}},
 		// Another record says all versions, and nothing says that there is a fix.
 		{"beside all versions", "2.31.0", "version-range:wildcard", [][]any{vr("CVE-1", "p", "affected", "*", nil), vr("GHSA-1", "p2", "affected", "1.0.0", "unspecified")}},
 		{"beside a readable end", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("GHSA-1", "p2", "affected", "1.0.0", "2.20.0")}},
@@ -1212,6 +1216,9 @@ func TestTheTableOfUnreadRanges(t *testing.T) {
 		_, counts := cveSet(MatchDependencyMust(t, q, Dependency{Name: "x", Version: c.Version}))["CVE-1"]
 		if counts != c.Counts {
 			t.Errorf("%+v beside %+v: counts %v", c, *c.Beside, counts)
+		}
+		if open := StaysOpen("", c.Start, []Range{{Start: c.Beside.Start, Before: c.Beside.Before, UpTo: c.Beside.UpTo}}); open != c.Counts {
+			t.Errorf("%+v beside %+v: open %v", c, *c.Beside, open)
 		}
 	}
 	if n == 0 {

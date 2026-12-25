@@ -271,6 +271,19 @@ func staysOpen(starts []string, ranges []factRange, eco string) bool {
 	})
 }
 
+// Range is a range whose end can be read: Before is outside it, UpTo inside. VersionType may be empty.
+type Range struct{ VersionType, Start, Before, UpTo string }
+
+// StaysOpen is the rule of this package for others: whether a range from start with an end that nobody
+// can read stays open beside the readable ranges of the same vulnerability in the same registry.
+func StaysOpen(ecosystem, start string, readable []Range) bool {
+	ranges := make([]factRange, 0, len(readable))
+	for _, r := range readable {
+		ranges = append(ranges, factRange{lower: r.Start, lt: r.Before, lte: r.UpTo, vt: r.VersionType})
+	}
+	return staysOpen([]string{start}, ranges, ecosystem)
+}
+
 // undecided turns "all versions" into "unknown".
 func undecided(m Match) Match {
 	if m.isWildcard {
