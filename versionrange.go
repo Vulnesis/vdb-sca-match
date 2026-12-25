@@ -185,6 +185,9 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		nameA, nameAI = goModuleMatchExpr("a"), goModuleMatchExpr("ai")
 	}
 	args := append([]any{name}, ecoArgs...)
+	if strings.EqualFold(strings.TrimSpace(dep.Ecosystem), "github") {
+		nameA, nameAI, outerEco, innerEco, args = githubClauses(dep)
+	}
 	// The inner subquery bounds the candidate set to versionRangeCVELimit
 	// distinct CVEs, ordered by most-recent publish date so a package with more
 	// advisories than the cap keeps the CVEs relevant to current versions rather
