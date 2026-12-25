@@ -399,12 +399,7 @@ func endsBefore(eco, versionType, a, b string) bool {
 	return ok && cmp < 0
 }
 
-// commitLike is a git commit, also a short one: hex digits with a letter and a digit among them.
-var commitLike = regexp.MustCompile(`^(?i:[0-9a-f]{7,64})$`)
-
-func isCommitLike(v string) bool {
-	return commitLike.MatchString(v) && strings.ContainsAny(v, "0123456789") && strings.ContainsAny(strings.ToLower(v), "abcdef")
-}
+func isCommitLike(v string) bool { return ver.IsCommitLike(v) }
 
 // namesAVersion reports whether a row without bounds names one version that can be compared
 // with the installed one. "< 1.5.0", "n/a", a commit, and the 0 that stands for "from the

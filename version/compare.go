@@ -169,15 +169,18 @@ var pseudoStamp = regexp.MustCompile(`^(.*\.)?([0-9]{14})(-[0-9a-f]{12})?$`)
 // compareSegments orders two versions that are not valid semver (a four-part gem
 // version like 1.6.7.1, a .rc suffix) by numeric segments. Only a version made of
 // dotted segments can be ordered this way, and two that start with the same letters
-// ("S9" and "S10"); anything else is not comparable.
+// ("S9" and "S10"); anything else is not comparable, a short commit such as "9fceb02" least of all.
+//
+// For pypi and semver alike this answers only where the scheme's reader gives none. Two readers are
+// no total order: "1.0-c.x" is before "1.0.dev1", that is before "1.0", and "1.0" before "1.0-c.x".
 func compareSegments(a, b string) (int, bool) {
 	a, b = normalizeSemver(strings.TrimSpace(a)), normalizeSemver(strings.TrimSpace(b))
 	la, ra := leadingLetters(a)
 	lb, rb := leadingLetters(b)
-	if !strings.EqualFold(la, lb) || !segmentedVersion(ra) || !segmentedVersion(rb) {
+	if IsCommitLike(a) || IsCommitLike(b) || !strings.EqualFold(la, lb) || !segmentedVersion(ra) || !segmentedVersion(rb) {
 		return 0, false
 	}
-	return compareGeneric(a, b)
+	return compareGeneric(ra, rb)
 }
 
 // leadingLetters splits the letters before the first number, and what separates them, from the rest.

@@ -481,6 +481,27 @@ func TestTheOrderWithoutAReader(t *testing.T) {
 			t.Errorf("1.0 against %q: %d, want no answer", v, c)
 		}
 	}
+	for _, eco := range []string{"pypi", "npm"} {
+		if c, ok := Compare(eco, "", "20230721a", "20240101b1"); !ok || c != -1 {
+			t.Errorf("%s: two days with a letter: %d, %v, want -1", eco, c, ok)
+		}
+		for _, commit := range []string{"9fceb02", "9fceb02d0ae598e9"} {
+			for _, v := range []string{"2.0", "1.0.0", commit} {
+				if c, ok := Compare(eco, "", v, commit); ok {
+					t.Errorf("%s: %q against the commit %s: %d, want no answer", eco, v, commit, c)
+				}
+			}
+		}
+		// The letters are the same, whatever separates them from the number.
+		for _, c := range []struct {
+			a, b string
+			want int
+		}{{"release-2.0", "release1.0", 1}, {"release-1.0", "release1.0", 0}, {"release-1.9", "release-1.10", -1}} {
+			if got, ok := Compare(eco, "", c.a, c.b); !ok || got != c.want {
+				t.Errorf("%s: %q %q: %d, %v, want %d", eco, c.a, c.b, got, ok, c.want)
+			}
+		}
+	}
 }
 
 // The table of the database, copied unchanged. "unread" says that the reader of the type gives no
