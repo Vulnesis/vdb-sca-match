@@ -31,7 +31,17 @@ func DistroEcosystem(purl string) string {
 	if typ != "deb" && typ != "rpm" && typ != "apk" && typ != "alpm" {
 		return ""
 	}
-	namespace, _, _ := strings.Cut(rest, "/")
+	// A package without a namespace names no distribution: pkg:deb/debianutils is
+	// also a package of Ubuntu.
+	path, _, _ := strings.Cut(rest, "?")
+	path, _, _ = strings.Cut(path, "@")
+	if p, err := url.PathUnescape(path); err == nil {
+		path = p
+	}
+	namespace, _, ok := strings.Cut(path, "/")
+	if !ok {
+		namespace = ""
+	}
 	distro := ""
 	if _, query, found := strings.Cut(rest, "?"); found {
 		if q, err := url.ParseQuery(query); err == nil {
