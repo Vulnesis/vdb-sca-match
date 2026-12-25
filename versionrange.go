@@ -25,6 +25,12 @@ type affectedFacts struct {
 	// writes the enumerated releases next to it as `versions`; they are the range
 	// spelled out, not a contradiction of it.
 	hasOpenRange bool
+	// openVersion: such a range starts at a release. openCommits are the commits where the others
+	// start, and endedCommits the commits where a range starts that was fixed in a commit.
+	openVersion bool
+	// bareWildcard: "*" with no start, which says no more than that the range is not known.
+	bareWildcard              bool
+	openCommits, endedCommits []string
 
 	// ranges are the bounded affected ranges stated for this id, with the source that
 	// stated each. They let a group compare how finely each id describes the same span.
@@ -263,6 +269,21 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 				f.hasWildcard = true
 				if rowIsOpenRange(row) {
 					f.hasOpenRange = true
+					// "0" is the start of a range in commits too, when the type says so.
+					if ver.IsCommitHash("npm", row.version) || strings.EqualFold(row.versionType, "git") {
+						f.openCommits = append(f.openCommits, commitStart(row, affectedID))
+					} else {
+						f.openVersion = true
+					}
+				} else if rowIsWildcard(row) {
+					f.bareWildcard = true
+				}
+				if fixedInACommit(row) {
+					f.endedCommits = append(f.endedCommits, commitStart(row, affectedID))
+				}
+			} else if rowEndsAtCommit(row, dep.Ecosystem) {
+				if row.lessThan != "" || row.lessThanOrEqual != "" {
+					f.endedCommits = append(f.endedCommits, commitStart(row, affectedID))
 				}
 			} else if row.version != "" || row.lessThan != "" || row.lessThanOrEqual != "" {
 				f.hasSpecific = true
@@ -357,6 +378,41 @@ func evaluateCVE(installed, eco string, cd *cveData) (cveVerdict, string, string
 	}
 }
 
+// endsBefore reports whether the bound a is known to be below the bound b.
+func endsBefore(eco, versionType, a, b string) bool {
+	cmp, ok := ver.Compare(eco, versionType, a, b)
+	return ok && cmp < 0
+}
+
+// commitLike is a git commit, also a short one: hex digits with a letter and a digit among them.
+var commitLike = regexp.MustCompile(`^(?i:[0-9a-f]{7,64})$`)
+
+func isCommitLike(v string) bool {
+	return commitLike.MatchString(v) && strings.ContainsAny(v, "0123456789") && strings.ContainsAny(strings.ToLower(v), "abcdef")
+}
+
+// namesAVersion reports whether a row without bounds names one version that can be compared
+// with the installed one. "< 1.5.0", "n/a", a commit, and the 0 that stands for "from the
+// beginning" (rowIsZeroPlaceholder) do not, and say nothing about the installed version.
+func namesAVersion(r affRow, installed, eco string) bool {
+	v := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(r.version), "="))
+	if v == "" || isZeroVer(v) || strings.ContainsAny(v, "<>=,|* \t") || !strings.ContainsAny(v, "0123456789") || isCommitLike(v) || strings.EqualFold(r.versionType, "git") {
+		return false
+	}
+	_, ok := ver.Compare(eco, r.versionType, installed, v)
+	return ok
+}
+
+// startsAfter reports whether r is a range without an end that is known to start after
+// the installed version. A start that cannot be compared, a commit among them, is not.
+func startsAfter(r affRow, installed, eco string) bool {
+	if !rowIsOpenRange(r) || isZeroVer(r.version) || isCommitLike(r.version) || strings.EqualFold(r.versionType, "git") {
+		return false
+	}
+	in, ok := ver.Within(eco, r.versionType, installed, r.version, "", "")
+	return ok && !in
+}
+
 // prodVerdict is the outcome for one CVEAffected product (affectedId).
 type prodVerdict int
 
@@ -369,13 +425,14 @@ const (
 
 // evaluateProduct applies the CVE 5.1 precedence to one product's rows:
 // exact-unaffected > exact-affected > range-unaffected > range-affected >
-// wildcard-affected > none.
+// wildcard-affected > before the start of an open range > none.
 func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string, string) {
 	var exactAffMethod, exactAffRange string
-	var rangeAffMethod, rangeAffRange string
+	var rangeAffMethod, rangeAffRange, rangeAffUpper string
 	haveExactUnaff, haveExactAff := false, false
 	haveRangeUnaff, haveRangeAff := false, false
 	haveWildcardAff := false
+	beforeStart, unreadable := false, false
 
 	for _, r := range rows {
 		// "Unaffected from X on, never regressed" (a concrete start, lessThan "*"):
@@ -390,7 +447,11 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 			continue
 		}
 		if rowIsWildcard(r) {
-			if r.status == "affected" {
+			switch {
+			case r.status != "affected":
+			case startsAfter(r, installed, eco):
+				beforeStart = true
+			default:
 				haveWildcardAff = true
 			}
 			continue
@@ -400,6 +461,7 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 		if !isRange {
 			// Exact entry (version only).
 			if r.version == "" || !exactMatches(installed, r.versionType, r.version) {
+				unreadable = unreadable || r.status == "affected" && !namesAVersion(r, installed, eco)
 				continue
 			}
 			switch r.status {
@@ -420,16 +482,19 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 		if isZeroVer(lower) {
 			lower = ""
 		}
-		inRange, _ := ver.Within(eco, r.versionType, installed, lower, r.lessThan, r.lessThanOrEqual)
+		inRange, readable := ver.Within(eco, r.versionType, installed, lower, r.lessThan, r.lessThanOrEqual)
 		if !inRange {
+			unreadable = unreadable || !readable && r.status == "affected"
 			continue
 		}
 		switch effectiveRowStatus(installed, eco, r) {
 		case "unaffected":
 			haveRangeUnaff = true
 		case "affected":
-			if !haveRangeAff {
-				haveRangeAff = true
+			// Of several ranges that hold the installed version, the one that ends first
+			// names the fix of its own branch.
+			if upper := r.lessThan + r.lessThanOrEqual; !haveRangeAff || endsBefore(eco, r.versionType, upper, rangeAffUpper) {
+				haveRangeAff, rangeAffUpper = true, upper
 				if r.lessThan != "" {
 					rangeAffMethod = "version-range:lessThan"
 				} else {
@@ -451,6 +516,9 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 		return prodSpecific, rangeAffMethod, rangeAffRange
 	case haveWildcardAff:
 		return prodWildcard, "version-range:wildcard", "*"
+	case beforeStart && !unreadable:
+		// Below every match: a version before the start of one range can be inside another.
+		return prodUnaffected, "", ""
 	default:
 		return prodNone, "", ""
 	}
@@ -473,6 +541,42 @@ func rowIsZeroPlaceholder(r affRow) bool {
 		return true
 	}
 	return false
+}
+
+// commitBound finds a comparator with a commit, as in "< bbed8d28354e...".
+var commitBound = regexp.MustCompile(`[<>=] *([0-9a-fA-F]{40}|[0-9a-fA-F]{64})([ ,]|$)`)
+
+// rowEndsAtCommit reports a range that ends at a commit, or an exact commit where the
+// ecosystem has version numbers. It says nothing about releases, so it is no evidence that one
+// was fixed.
+func rowEndsAtCommit(r affRow, eco string) bool {
+	if r.lessThan == "" && r.lessThanOrEqual == "" {
+		return ver.IsCommitHash(eco, r.version) || commitBound.MatchString(r.version)
+	}
+	// A commit has no order in any ecosystem, so any registry's name will do here.
+	return ver.IsCommitHash("npm", r.lessThan+r.lessThanOrEqual)
+}
+
+// commitStart names where a range in commits starts. A commit belongs to one repository, but every
+// repository has a "0": that one counts within its own entry of the record.
+func commitStart(r affRow, affectedID string) string {
+	if ver.IsCommitHash("npm", r.version) {
+		return strings.ToLower(r.version)
+	}
+	return affectedID + " " + r.version
+}
+
+// fixedInACommit reports an open range whose status changes to unaffected at a commit, which is how
+// a CVE record writes the fix of each branch. A change back to affected leaves the range open.
+func fixedInACommit(r affRow) bool {
+	fixed := false
+	for _, c := range r.changes {
+		if !strings.EqualFold(c.status, "unaffected") {
+			return false
+		}
+		fixed = fixed || ver.IsCommitHash("npm", c.at)
+	}
+	return fixed
 }
 
 // rowIsOpenRange reports "introduced X, never fixed": a concrete start with lessThan "*".

@@ -3,6 +3,7 @@ package match
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -949,6 +950,105 @@ func TestParsePurl_LiteralScope(t *testing.T) {
 		eco, name, version := ParsePurl(in)
 		if got := [3]string{eco, name, version}; got != want {
 			t.Errorf("ParsePurl(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A range that ends at a commit says nothing about releases: the record's own match stays
+// inconclusive, and the "never fixed" of an alias stays.
+func TestCommitBoundIsNoEvidenceOfAFix(t *testing.T) {
+	const commit = "c45d7c49ea75133e52ab22a8e9e13173938e36ff"
+	dep := Dependency{Name: "x", Version: "2.31.0", Ecosystem: "pypi"}
+	method := func(q *fakeQuerier, id string) string { return cveSet(MatchDependencyMust(t, q, dep))[id].Method }
+
+	for _, b := range [][2]string{{"0", commit}, {"< " + commit, ""}, {">= 0.1, < " + commit, ""}} {
+		alone := &fakeQuerier{versionRange: [][]any{vr("GHSA-C", "p", "affected", b[0], b[1])}}
+		if m := method(alone, "GHSA-C"); m != "version-range:unknown" {
+			t.Errorf("%v: alone: %q, want an inconclusive match", b, m)
+		}
+		open := &fakeQuerier{
+			versionRange: [][]any{vr("GHSA-C", "p", "affected", "2.0.0", "*"), vr("CVE-C", "p2", "affected", b[0], b[1])},
+			alias:        [][]any{{"CVE-C", "GHSA-C"}},
+		}
+		if m := method(open, "GHSA-C"); !strings.Contains(m, "version-range:wildcard") {
+			t.Errorf("%v: beside an open range: %q, want the open range kept", b, m)
+		}
+		fixed := &fakeQuerier{versionRange: [][]any{
+			vr("GHSA-C", "p", "affected", b[0], b[1]), vr("GHSA-C", "p2", "affected", "0", "2.20.0")}}
+		if m := method(fixed, "GHSA-C"); m != "" {
+			t.Errorf("%v: beside a real fix below the version: %q, want none", b, m)
+		}
+	}
+}
+
+// OSS-Fuzz records say "never fixed" and name the fix, both in commits, and list the affected
+// releases. Only the listed ones are affected.
+func TestAFixInCommitsEndsANeverFixedInCommits(t *testing.T) {
+	const (
+		start  = "0c52200eb4e2d97e548a765d5f089858c41967b0"
+		start2 = "9bf119832dbf625174794834c71b1e793450d87f"
+		fix    = "f6860f1f3d8d4e92b9be0e5815355a8976c6e75b"
+	)
+	git := func(row []any, changes any) []any {
+		row = slices.Clone(row)
+		row[4], row[9] = "GIT", changes
+		return row
+	}
+	fixes := `[{"at":"` + fix + `","status":"unaffected"}]`
+	open, ended, listed := vr("OSV-1", "p", "affected", start, "*"), vr("OSV-1", "p", "affected", start, fix), vr("OSV-1", "p", "affected", "5.1.0", nil)
+	for _, tc := range []struct {
+		name, version, want string
+		rows                [][]any
+	}{
+		{"after the fix", "5.10.0", "", [][]any{open, ended, listed}},
+		{"a listed release", "5.1.0", "exact", [][]any{open, ended, listed}},
+		{"no release listed", "5.10.0", "unknown", [][]any{open, ended}},
+		{"the fix from another source", "5.10.0", "", [][]any{open, listed, vr("OSV-1", "p2", "affected", start, fix)}},
+		{"any version, and the fix", "5.10.0", "unknown", [][]any{vr("OSV-1", "p", "affected", "*", "*"), ended}},
+		{"any version, a listed release", "5.1.0", "exact", [][]any{vr("OSV-1", "p", "affected", "*", "*"), ended, listed}},
+		{"any version only", "5.10.0", "wildcard", [][]any{vr("OSV-1", "p", "affected", "*", "*")}},
+		{"the fix only", "5.10.0", "unknown", [][]any{ended}},
+		{"the fix as a change of status", "5.10.0", "unknown", [][]any{git(open, fixes)}},
+		{"a change that is no fix", "5.10.0", "wildcard", [][]any{git(open, `[{"at":"`+fix+`","status":"affected"}]`)}},
+		{"any version, the fix as a change of status", "5.10.0", "unknown", [][]any{git(vr("OSV-1", "p", "affected", "*", "*"), fixes)}},
+		{"fixed, and affected again", "5.10.0", "wildcard", [][]any{git(open, `[{"at":"`+fix+`","status":"unaffected"},{"at":"`+start2+`","status":"affected"}]`)}},
+		{"from the first commit", "5.10.0", "unknown", [][]any{git(vr("OSV-1", "p", "affected", "0", "*"), nil), git(vr("OSV-1", "p", "affected", "0", fix), nil)}},
+		{"from the first commit, another repository fixed", "5.10.0", "wildcard", [][]any{git(vr("OSV-1", "p", "affected", "0", "*"), nil), git(vr("OSV-1", "p2", "affected", "0", fix), nil)}},
+		{"from the first release, the fix in a commit", "5.10.0", "wildcard", [][]any{vr("OSV-1", "p", "affected", "0", "*"), git(vr("OSV-1", "p", "affected", "0", fix), nil)}},
+		{"never fixed only", "5.10.0", "wildcard", [][]any{open}},
+		{"never fixed, releases listed", "5.10.0", "wildcard", [][]any{open, listed}},
+		{"two repositories, one fixed", "5.10.0", "wildcard", [][]any{open, vr("OSV-1", "p2", "affected", start2, fix)}},
+		{"two repositories, both fixed", "5.10.0", "unknown", [][]any{open, ended, vr("OSV-1", "p2", "affected", start2, "*"), vr("OSV-1", "p2", "affected", start2, fix)}},
+		{"never fixed from a release on", "5.10.0", "wildcard", [][]any{open, ended, vr("OSV-1", "p", "affected", "2.0.0", "*")}},
+	} {
+		got := cveSet(MatchDependencyMust(t, &fakeQuerier{versionRange: tc.rows}, Dependency{Name: "x", Version: tc.version, Ecosystem: "pypi"}))["OSV-1"].Method
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A record that names only commits leaves every other evidence of a match as it is.
+func TestAFixInCommitsKeepsOtherEvidence(t *testing.T) {
+	const (
+		start = "0c52200eb4e2d97e548a765d5f089858c41967b0"
+		fix   = "f6860f1f3d8d4e92b9be0e5815355a8976c6e75b"
+	)
+	rows := func(id string) [][]any {
+		return [][]any{vr(id, "p", "affected", start, "*"), vr(id, "p", "affected", start, fix)}
+	}
+	dep := Dependency{Name: "x", Version: "5.10.0", Ecosystem: "cargo", Purl: "pkg:cargo/x@5.10.0"}
+	for _, tc := range []struct {
+		name, id, want string
+		purl           [][]any
+	}{
+		{"the registry names the release", "OSV-1", "version-range:wildcard,purl", [][]any{{"OSV-1"}}},
+		{"no registry row", "OSV-1", "version-range:unknown", nil},
+		{"the ecosystem says never fixed", "RUSTSEC-1", "version-range:wildcard", nil},
+	} {
+		q := &fakeQuerier{versionRange: rows(tc.id), purl: tc.purl}
+		if got := cveSet(MatchDependencyMust(t, q, dep))[tc.id].Method; got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
