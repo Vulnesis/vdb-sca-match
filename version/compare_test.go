@@ -1,6 +1,10 @@
 package version
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
 
 func TestCompareSemver(t *testing.T) {
 	cases := []struct {
@@ -95,6 +99,15 @@ func TestCompareGeneric(t *testing.T) {
 		{"1.0.10", "1.0.2k", 1},
 		{"1.0rc1", "1.0", -1},
 		{"2.0b2", "2.0", -1},
+		// Letters count without regard to case, and a number behind them as a number.
+		{"19.4r1", "19.4R3", -1},
+		{"19.4R3", "19.4r3", 0},
+		{"19.4R10", "19.4r9", 1},
+		{"19.4R3-S9", "19.4R3-S10", -1},
+		{"19.4R3-s10", "19.4R3-S9", 1},
+		{"19.4R3", "19.4R3-S1", -1},
+		{"22.2R2-S1-EVO", "22.2R2-S10-EVO", -1},
+		{"1.0-RC1", "1.0-rc2", -1},
 	}
 	for _, c := range cases {
 		got, ok := Compare("deb", "", c.a, c.b)
@@ -202,7 +215,7 @@ func genericSegmentCorpus() []string {
 		"9223372036854775808",     // max int64 + 1, overflows
 		"99999999999999999999999", // overflows int64
 		"a", "b", "z", "A", "B", "alpha", "beta", "rc", "RC",
-		"1a", "a1", "0a", "1a2", "12a34",
+		"1a", "a1", "0a", "1a2", "12a34", "A1", "S9", "S10", "s10", "1R3", "1r10",
 	}
 }
 
@@ -446,6 +459,27 @@ func TestGoPseudoVersionAgainstOneWithoutItsCommit(t *testing.T) {
 		}
 		if got, ok := Compare("go", "", c.b, c.a); got != -c.want || !ok {
 			t.Errorf("%s against %s: %d %v, want %d", c.b, c.a, got, ok, -c.want)
+		}
+	}
+}
+
+// The order of releases that carry letters. The table is shared with the database and the firewall, so
+// change them together.
+func TestTheOrderOfLetters(t *testing.T) {
+	raw, err := os.ReadFile("testdata/letter_order.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		A, B, Type string // no type: the generic order
+		Order      int
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	for _, c := range cases {
+		if got, ok := Compare("", c.Type, c.A, c.B); !ok || got != c.Order {
+			t.Errorf("%q %q: %d, %v, want %d", c.A, c.B, got, ok, c.Order)
 		}
 	}
 }

@@ -277,7 +277,7 @@ func compareSegment(a, b string) int {
 				return c
 			}
 			switch {
-			case ra == rb:
+			case strings.EqualFold(ra, rb):
 				return 0
 			case ra == "":
 				return -suffixOrder(rb)
@@ -315,6 +315,11 @@ func compareSegment(a, b string) int {
 			return -1 // 1.0- < 1.0
 		}
 		return 1
+	}
+	// "S9" before "S10", as in Junos 19.4R3-S10. An empty segment and one that starts with a digit
+	// come before every letter.
+	if a != "" && b != "" && !isDigit(a[0]) && !isDigit(b[0]) {
+		return compareSuffix(a, b)
 	}
 	return strings.Compare(a, b)
 }
@@ -356,8 +361,8 @@ func suffixOrder(suffix string) int {
 	return 1
 }
 
-// compareSuffix orders two suffixes of the same kind: the letters as text,
-// then what follows them ("rc2" before "rc10").
+// compareSuffix orders two suffixes of the same kind: the letters as text, whatever their case
+// ("r1" before "R3"), then what follows them ("rc2" before "rc10").
 func compareSuffix(a, b string) int {
 	i, j := 0, 0
 	for i < len(a) && (a[i] < '0' || a[i] > '9') {
@@ -366,7 +371,7 @@ func compareSuffix(a, b string) int {
 	for j < len(b) && (b[j] < '0' || b[j] > '9') {
 		j++
 	}
-	if c := strings.Compare(a[:i], b[:j]); c != 0 {
+	if c := strings.Compare(strings.ToLower(a[:i]), strings.ToLower(b[:j])); c != 0 {
 		return c
 	}
 	return compareSegment(a[i:], b[j:])
