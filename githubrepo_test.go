@@ -73,6 +73,8 @@ func TestGithubRecordsMeetTheirOwnRepository(t *testing.T) {
 		{"curl/curl", "", curl, true},
 		{"curl", "pkg:github/curl/curl@8.0.0", record{"curl", "OSS-Fuzz", fuzz, "git@github.com:curl/curl.git"}, true},
 		{"curl", "pkg:github/someone/curl@8.0.0", curl, false},
+		{"curl", "", record{"curl", "curl", "", " https://github.com/curl/curl "}, false},
+		{"curl/curl", "", record{"curl", "curl", "", " https://github.com/curl/curl "}, true},
 		// A package or a record that is known by no more than its name.
 		{"radare2", "", radare2, true},
 		{"radare2", "pkg:github/radareorg/radare2@6.0.4", radare2, true},
@@ -87,6 +89,21 @@ func TestGithubRecordsMeetTheirOwnRepository(t *testing.T) {
 		{"checkout", "pkg:github/actions/checkout@v5", record{"actions/checkout", "actions", hub, ""}, true},
 		{"checkout", "pkg:github/other/checkout@v5", record{"actions/checkout", "actions", hub, ""}, false},
 		{"radare2", "pkg:github/radareorg/radare2@6.0.4", record{"radare2", "x", hub + "/fork/radare2", ""}, false},
+		{"radareorg/radare2", "", radare2, true},
+		// The package's name must be the repository's.
+		{"php", "pkg:github/Vulnesis/cli/sast/php@v0.2.11", record{"php", "PHP Group", hub, ""}, false},
+		{"Vulnesis/cli/license", "pkg:github/Vulnesis/cli@v0.2.11#license", record{"license", "x", hub, ""}, false},
+		// An address that ends at the owner.
+		{"moodle", "pkg:github/moodle/moodle@4.1", record{"moodle", "Moodle", hub + "/moodle", ""}, true},
+		{"moodle/moodle", "", record{"moodle", "Moodle", hub + "/moodle/", ""}, true},
+		{"moodle", "pkg:github/someone/moodle@4.1", record{"moodle", "Moodle", hub + "/moodle", ""}, false},
+		{"moodle", "", record{"moodle", "Moodle", hub + "/moodle", ""}, true},
+		{"checkout", "pkg:github/actions/checkout@v5", record{"checkout", "actions", hub + "/marketplace?type=actions", ""}, true},
+		// "composer" is a registry's vendor and a project of its own.
+		{"composer", "pkg:github/composer/composer@2.0.0", record{"composer", "composer", "", hub + "/composer/composer"}, true},
+		{"otp", "pkg:github/erlang/otp@27.0", record{"otp", "Erlang", hub, hub + "/erlang/otp"}, true},
+		{"composer/composer", "", record{"composer/composer", "Composer", "https://repo.packagist.org", hub + "/composer/composer"}, false},
+		{"requests", "pkg:github/psf/requests@2.0.0", record{"requests", "PyPI", "https://pypi.org/simple", hub + "/psf/requests"}, false},
 		// The versions of a registry's package are not those of the repository.
 		{"requests", "pkg:github/psf/requests@2.0.0", record{"requests", "PyPI", "https://pypi.org", hub + "/psf/requests"}, false},
 	} {
@@ -94,8 +111,8 @@ func TestGithubRecordsMeetTheirOwnRepository(t *testing.T) {
 		args = append(args, c.record.name, c.record.vendor, c.record.address, c.record.repo)
 		for alias, where := range map[string]string{"a": nameA + " AND " + ecoA, "ai": nameAI + " AND " + ecoAI} {
 			var got bool
-			if err := conn.QueryRow(ctx, fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM (SELECT $6::text AS "packageName", NULL::text AS product,
-				NULLIF($7::text, '') AS vendor, NULLIF($8::text, '') AS "collectionURL", NULLIF($9::text, '') AS repo) %s WHERE %s)`, alias, where),
+			if err := conn.QueryRow(ctx, fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM (SELECT $7::text AS "packageName", NULL::text AS product,
+				NULLIF($8::text, '') AS vendor, NULLIF($9::text, '') AS "collectionURL", NULLIF($10::text, '') AS repo) %s WHERE %s)`, alias, where),
 				args...).Scan(&got); err != nil {
 				t.Fatal(err)
 			}
