@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	ver "github.com/Vulnesis/vdb-sca-match/version"
+	"github.com/jackc/pgx/v5"
 )
 
 // affectedFacts summarises, per cveId, what affected-version evidence was seen
@@ -80,17 +81,14 @@ type cveData struct {
 // Dependency.Unchecked says how many. It is a variable for the tests.
 var versionRangeCVELimit = 2000
 
-// versionRangeLimit is the SQL limit of a lookup. A distribution's own records for one release are read
-// whole: Debian 12 has about 15,000 for linux, and half of those that affect its current kernel are not
-// among the newest 2,000. Without a release the records of all releases would be read, so the limit
-// stays, except for Arch and Wolfi, which have no releases.
-func versionRangeLimit(dep Dependency) string {
+// readsWhole reports a lookup without that limit: a distribution's own records for one release
+// (ownRecords). Debian 12 has about 15,000 for linux, and half of those that affect its current kernel
+// are not among the newest 2,000. Without a release the records of all releases would be read, so the
+// limit stays, except for Arch and Wolfi, which have no releases.
+// It is a variable for the tests, which compare both reads.
+var readsWhole = func(dep Dependency) bool {
 	distro := CanonicalEcosystem(dep.Ecosystem)
-	if distributions[distro] && (strings.TrimSpace(dep.Release) != "" || distro == "arch" || distro == "wolfi") {
-		return "ALL"
-	}
-
-	return strconv.Itoa(versionRangeCVELimit)
+	return distributions[distro] && (strings.TrimSpace(dep.Release) != "" || distro == "arch" || distro == "wolfi")
 }
 
 // matchVersionRange queries CVEAffected + CVEAffectedVersion for candidates keyed
@@ -99,7 +97,7 @@ func versionRangeLimit(dep Dependency) string {
 // suppression, and lower-bound/segment-wildcard/changes[] handling. It also
 // returns per-cveId affectedFacts for the alias-collated wildcard suppression in
 // MatchDependency. The inner subquery bounds the candidate set to
-// versionRangeLimit distinct CVEs (most-recently-published first); a CVE's
+// versionRangeCVELimit distinct CVEs (most-recently-published first); a CVE's
 // version rows are never truncated mid-product because the outer query
 // re-selects every row for the surviving cveIds.
 // versionRangeEcoClauses builds the ecosystem-scoping predicate for the
@@ -167,6 +165,13 @@ func goModuleMatchExpr(alias string) string {
 	return fmt.Sprintf(`(%[1]s = LOWER($1) OR (%[1]s ~>=~ (LOWER($1) || '/') AND %[1]s ~<~ (LOWER($1) || '0')))`, col)
 }
 
+// distroNameExpr is the equality of nameMatchExpr as a range. For "=" the planner can take the trigram
+// index, which has 5.7 million candidates for the 80,000 rows of "kernel"; a range has the btree only.
+func distroNameExpr(alias string) string {
+	col := fmt.Sprintf(`LOWER(COALESCE(%[1]s."packageName", %[1]s.product))`, alias)
+	return fmt.Sprintf(`(%[1]s ~>=~ LOWER($1) AND %[1]s ~<=~ LOWER($1))`, col)
+}
+
 func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match, map[string]affectedFacts, error) {
 	if dep.Name == "" {
 		return nil, nil, nil
@@ -202,14 +207,18 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	if strings.EqualFold(strings.TrimSpace(dep.Ecosystem), "github") {
 		nameA, nameAI, outerEco, innerEco, args = githubClauses(dep)
 	}
-	// The inner subquery bounds the candidate set to versionRangeLimit
+	// The inner subquery bounds the candidate set to versionRangeCVELimit
 	// distinct CVEs, ordered by most-recent publish date so a package with more
 	// advisories than the cap keeps the CVEs relevant to current versions rather
 	// than the lexicographically-first (oldest) ones. GROUP BY (not DISTINCT)
 	// lets us ORDER BY MAX(datePublished); a CVE's version rows are still whole
 	// because the outer query re-selects all rows for the surviving cveIds.
-	limit := versionRangeLimit(dep)
-	rows, err := q.Query(ctx, fmt.Sprintf(`
+	var rows pgx.Rows
+	var err error
+	if readsWhole(dep) {
+		rows, err = ownRecords(ctx, q, dep.Version, distroNameExpr("a"), outerEco, args)
+	} else {
+		rows, err = q.Query(ctx, fmt.Sprintf(`
 		SELECT a."cveId", a.uuid, a.source, v.status, v."versionType",
 		       v.version, v."lessThan", v."lessThanOrEqual", v."isValidVersion", v.changes, COALESCE(a."vendor", ''), c.total::text
 		FROM (
@@ -221,7 +230,7 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		      AND %s
 		    GROUP BY ai."cveId"
 		    ORDER BY MAX(cmi."datePublished") DESC NULLS LAST
-		    LIMIT %s
+		    LIMIT %d
 		) c
 		JOIN "CVEAffected" a ON a."cveId" = c."cveId"
 		JOIN "CVEMetadata" cm ON cm."cveId" = a."cveId" AND cm.source = a.source
@@ -231,10 +240,11 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		  AND UPPER(COALESCE(cm.state, 'PUBLISHED')) NOT IN ('REJECTED', 'WITHDRAWN')
 		  AND %s
 		ORDER BY a."cveId", a.uuid`,
-		nameAI, innerEco, notWithdrawnSQL(`ai."cveId"`), limit,
-		nameA, outerEco, notWithdrawnSQL(`a."cveId"`)),
-		args...,
-	)
+			nameAI, innerEco, notWithdrawnSQL(`ai."cveId"`), versionRangeCVELimit,
+			nameA, outerEco, notWithdrawnSQL(`a."cveId"`)),
+			args...,
+		)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -333,7 +343,7 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	if n, _ := strconv.Atoi(total); limit != "ALL" && n > versionRangeCVELimit {
+	if n, _ := strconv.Atoi(total); n > versionRangeCVELimit {
 		left := n - versionRangeCVELimit
 		log.Printf("[match] %s %s: %d of %d vulnerabilities were not checked (limit %d)", dep.Ecosystem, dep.Key, left, n, versionRangeCVELimit)
 		if dep.Unchecked != nil {

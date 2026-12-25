@@ -56,6 +56,8 @@ func (r *fakeRows) Scan(dest ...any) error {
 				s := v.(string)
 				*p = &s
 			}
+		case *bool: // the first read of ownRecords: every record can hold the version
+			*p = true
 		case **bool:
 			if v == nil {
 				*p = nil

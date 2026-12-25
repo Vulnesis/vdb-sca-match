@@ -11,6 +11,7 @@ import (
 // limitTables hide the database's own, so any database will do.
 const limitTables = `
 	CREATE TEMP TABLE "CVEMetadata" ("cveId" text, source text, state text, "datePublished" bigint);
+	CREATE TEMP TABLE "CVEAlias" ("primaryCveId" text, "aliasCveId" text);
 	CREATE TEMP TABLE "CVEAffected" (uuid text, "cveId" text, source text, vendor text, "packageName" text, product text, "collectionURL" text);
 	CREATE TEMP TABLE "CVEAffectedVersion" ("affectedId" text, status text, "versionType" text, version text, "lessThan" text, "lessThanOrEqual" text, "isValidVersion" boolean, changes text);`
 

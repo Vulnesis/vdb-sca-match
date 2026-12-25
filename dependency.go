@@ -24,6 +24,7 @@ type Dependency struct {
 
 	// Unchecked, when not nil, receives how many vulnerabilities of the package were not checked because
 	// there are more than one lookup reads. Above 0, no match is no proof that the version is clean.
+	// Only the lookup by version range counts: those by purl and by CPE stop at 2,000 rows without a word.
 	Unchecked *int
 
 	tag string // the reference of a GitHub Action as given, when Version is not it
