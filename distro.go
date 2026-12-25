@@ -139,6 +139,7 @@ func MatchOSPackage(ctx context.Context, q Querier, dep Dependency, distro, sour
 	}
 
 	have := map[string]bool{}
+	skipped := map[string][]string{} // by package name
 	var out []Match
 	for _, name := range names {
 		distroDep := dep
@@ -157,10 +158,17 @@ func MatchOSPackage(ctx context.Context, q Querier, dep Dependency, distro, sour
 			}
 			// A distribution fixes each release branch separately: "< 3.3.3-r0"
 			// is the fix on the branch that ships OpenSSL 3.3 and says nothing
-			// about 3.1.8 on an older release. Not for a distribution whose
-			// rows are already one stream (singleStream).
-			if !singleStream(distro) && !sameBranch(distro, dep.Version, m.VulnerableRange) {
-				continue
+			// about 3.1.8 on an older release. Not for rows that are
+			// already one stream (singleStream, ownStream).
+			if !singleStream(distro) && !ownStream(dep.Release, dep.Version, m) && !sameBranch(distro, dep.Version, m.VulnerableRange) {
+				onBranch, rng := branchRange(distro, dep.Version, m.ranges)
+				if !onBranch {
+					skipped[name] = append(skipped[name], m.CveID)
+				}
+				if rng == "" {
+					continue
+				}
+				m.VulnerableRange = rng
 			}
 			if !have[m.CveID] {
 				have[m.CveID] = true
@@ -184,7 +192,7 @@ func MatchOSPackage(ctx context.Context, q Querier, dep Dependency, distro, sour
 			candidates = append(candidates, m.CveID)
 		}
 	}
-	mentioned, err := distroMentions(ctx, q, names, distro, dep.Release, candidates)
+	mentioned, err := distroMentions(ctx, q, names, distro, dep.Release, candidates, skipped)
 	if err != nil {
 		return nil, fmt.Errorf("distribution advisories for %s: %w", dep.Key, err)
 	}
@@ -224,7 +232,8 @@ var debianCodenames = map[string]string{
 }
 
 // DistroRelease is the release a distribution purl names, as OSV writes it in
-// a row's vendor ("debian:12", "ubuntu:22.04", "alpine:v3.18"), or "" when
+// a row's vendor ("debian:12", "ubuntu:22.04", "alpine:v3.18",
+// "almalinux:9"), or "" when
 // the purl names none or the distribution is not one OSV tags by release.
 func DistroRelease(purl string) string {
 	_, query, ok := strings.Cut(purl, "?")
@@ -236,6 +245,12 @@ func DistroRelease(purl string) string {
 		return ""
 	}
 	d := strings.ToLower(strings.TrimSpace(q.Get("distro")))
+	if d == "" {
+		// Docker names the release in two qualifiers: os_name=debian&os_version=12.
+		if v := strings.TrimSpace(q.Get("os_version")); v != "" {
+			d = strings.ToLower(strings.TrimSpace(q.Get("os_name"))) + "-" + v
+		}
+	}
 	switch DistroEcosystem(purl) {
 	case "debian":
 		v := strings.TrimLeft(strings.TrimPrefix(d, "debian"), "-_ ")
@@ -271,10 +286,45 @@ func DistroRelease(purl string) string {
 		if v != "" && strings.Trim(v, "0123456789") == "" {
 			return "amazon:" + v
 		}
+	case "rocky":
+		if v := rpmMajor(d); v != "" {
+			return "rocky linux:" + v
+		}
+	case "almalinux":
+		if v := rpmMajor(d); v != "" {
+			return "almalinux:" + v
+		}
+	case "redhat":
+		if v := rpmMajor(d); v != "" {
+			return "red hat:enterprise_linux:" + v
+		}
 	}
 
 	return ""
 }
+
+// ownStream reports whether a row is tagged with the installed release, whose
+// builds then are one stream: AlmaLinux 9 moved openssl from 3.0 to 3.5, and
+// 3.0.7-6.el9_2 is below the fix at 3.5.5-1.el9_7. A dnf module ships several
+// streams side by side in one release (nodejs 20 and 22), so a modular build
+// keeps the branch check.
+func ownStream(release, installed string, m Match) bool {
+	return m.tagged && release != "" &&
+		!strings.Contains(installed, ".module") && !strings.Contains(m.VulnerableRange, ".module")
+}
+
+// rpmMajor is the major release at the end of a distro qualifier: 9 of
+// "rocky-9.4", "rhel-9" and "almalinux9", or "" when it ends in none.
+func rpmMajor(distro string) string {
+	m := rpmMajorRe.FindStringSubmatch(distro)
+	if m == nil {
+		return ""
+	}
+
+	return m[1]
+}
+
+var rpmMajorRe = regexp.MustCompile(`^[^0-9]*([0-9]+)(?:\.[0-9]+)*$`)
 
 // singleStream reports whether a distribution's advisory rows already say
 // which build they fix, so that an installed version on another upstream
@@ -353,11 +403,12 @@ func DistroSource(purl string) string {
 }
 
 // distroMentions returns which of the CVEs the distribution has any advisory
-// row for, under any of the package's names.
-func distroMentions(ctx context.Context, q Querier, names []string, distro, release string, cves []string) (map[string]bool, error) {
+// row for, under any of the package's names. skipped names, by package name, the
+// advisories without a row on the installed branch: they do not count as an answer.
+func distroMentions(ctx context.Context, q Querier, names []string, distro, release string, cves []string, skipped map[string][]string) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, name := range names {
-		got, err := distroMentionsFor(ctx, q, name, distro, release, cves)
+		got, err := distroMentionsFor(ctx, q, name, distro, release, cves, append([]string{}, skipped[name]...)) // never NULL in SQL
 		if err != nil {
 			return nil, err
 		}
@@ -369,7 +420,7 @@ func distroMentions(ctx context.Context, q Querier, names []string, distro, rele
 	return out, nil
 }
 
-func distroMentionsFor(ctx context.Context, q Querier, name, distro, release string, cves []string) (map[string]bool, error) {
+func distroMentionsFor(ctx context.Context, q Querier, name, distro, release string, cves, skipped []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(cves) == 0 || name == "" {
 		return out, nil
@@ -380,7 +431,7 @@ func distroMentionsFor(ctx context.Context, q Querier, name, distro, release str
 		ecoArgs = append(ecoArgs, strings.ToLower(rel))
 	}
 	args := append([]any{name}, ecoArgs...)
-	args = append(args, cves, strings.ToUpper(distro)+"-")
+	args = append(args, cves, strings.ToUpper(distro)+"-", skipped)
 	// A distribution's row can sit under an alias of the CVE: OSV files
 	// Debian's verdict on CVE-2023-39804 as DEBIAN-CVE-2023-39804. Looking for
 	// the bare id only read Debian as silent and reported a CVE its
@@ -399,11 +450,11 @@ func distroMentionsFor(ctx context.Context, q Querier, name, distro, release str
 		  UNION SELECT cve, $%[4]d || id FROM hop WHERE id LIKE 'CVE-%%'
 		)
 		SELECT DISTINCT ids.cve FROM ids JOIN "CVEAffected" a ON a."cveId" = ids.id
-		WHERE %[1]s AND (%[2]s)
+		WHERE %[1]s AND (%[2]s) AND a."cveId" <> ALL($%[5]d::text[])
 		  AND EXISTS (SELECT 1 FROM "CVEAffectedVersion" v WHERE v."affectedId" = a.uuid
 		      AND (COALESCE(v."lessThan", '') <> '' OR COALESCE(v."lessThanOrEqual", '') <> ''
 		           OR COALESCE(v.version, '') NOT IN ('', '*', '0', 'n/a')))`,
-		nameMatchExpr("a", false), outer, len(args)-1, len(args)), args...)
+		nameMatchExpr("a", false), outer, len(args)-2, len(args)-1, len(args)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -435,6 +486,26 @@ func sameBranch(distro, installed, vulnerableRange string) bool {
 	}
 
 	return have == bound
+}
+
+// branchRange looks for the installed version's branch in all the ranges an
+// advisory states for the package: Alpine fixed curl's CVE-2021-22925 at
+// 7.67.0-r5 on one release and at 7.78.0-r0 on another. The range on the branch
+// decides, and rng is that range when the installed version is in it.
+func branchRange(distro, installed string, ranges []factRange) (onBranch bool, rng string) {
+	for _, r := range ranges {
+		s := buildRangeString(&r.lower, &r.lt, &r.lte)
+		if !sameBranch(distro, installed, s) {
+			continue
+		}
+		onBranch = true
+		have := installedFor(distro, installed, affRow{version: r.lower, lessThan: r.lt, lessThanOrEqual: r.lte})
+		if rangesContain([]factRange{r}, have, distro) {
+			return true, s
+		}
+	}
+
+	return onBranch, ""
 }
 
 func branchOf(v string) string {
