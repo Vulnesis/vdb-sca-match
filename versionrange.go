@@ -378,6 +378,7 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 	haveWildcardAff := false
 
 	for _, r := range rows {
+		installed := installedFor(eco, installed, r)
 		// "Unaffected from X on, never regressed" (a concrete start, lessThan "*"):
 		// the installed version is decisively unaffected when it is at or past X.
 		// A distribution that rules a CVE out for its package says exactly this

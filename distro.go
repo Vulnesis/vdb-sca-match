@@ -287,14 +287,16 @@ func singleStream(distro string) bool {
 	return distro == "arch" || distro == "amazon"
 }
 
-// EpochVersion is the version to match an rpm package of Amazon Linux by. The
-// sensor writes an rpm's version as version-release and carries a non-zero
-// epoch in the purl's epoch qualifier, while advisory rows hold the full
-// epoch:version-release: openssl-libs 3.0.8-1 with epoch 1 is 1:3.0.8-1, and
-// without the epoch it would read as epoch 0, below every fix. Anything
-// else, and a version that already names its epoch, comes back unchanged.
+// EpochVersion is the version to match an rpm package of Amazon Linux, the RHEL
+// family or SUSE by. The sensor writes an rpm's version as version-release and
+// carries a non-zero epoch in the purl's epoch qualifier, while advisory rows
+// hold the full epoch:version-release: openssl-libs 3.0.8-1 with epoch 1 is
+// 1:3.0.8-1, and without the epoch it would read as epoch 0, below every fix.
+// Anything else, and a version that already names its epoch, comes back
+// unchanged. installedFor reads the rows that leave the epoch out.
 func EpochVersion(purl, version string) string {
-	if DistroEcosystem(purl) != "amazon" || version == "" {
+	d := DistroEcosystem(purl)
+	if d != "amazon" && !rpmRowsMayOmitEpoch(d) || version == "" {
 		return version
 	}
 	if i := strings.IndexByte(version, ':'); i > 0 && strings.Trim(version[:i], "0123456789") == "" {
@@ -314,6 +316,25 @@ func EpochVersion(purl, version string) string {
 	}
 
 	return e + ":" + version
+}
+
+// rpmRowsMayOmitEpoch names the distributions whose rows come from more than one
+// feed, some with the epoch (1:3.0.7-28.el9_4) and some without (3.0.7-28.el9).
+func rpmRowsMayOmitEpoch(distro string) bool {
+	return distro == "redhat" || distro == "rocky" || distro == "almalinux" || distro == "suse"
+}
+
+var rpmEpoch = regexp.MustCompile(`^[0-9]+:`)
+
+// installedFor is the installed version to judge one row by. A row that writes no
+// epoch means the package's own, so the installed epoch is left out as well;
+// rpm itself would read the row as epoch 0.
+func installedFor(eco, installed string, r affRow) string {
+	if !rpmRowsMayOmitEpoch(eco) || rpmEpoch.MatchString(r.version) || rpmEpoch.MatchString(r.lessThan) || rpmEpoch.MatchString(r.lessThanOrEqual) {
+		return installed
+	}
+
+	return rpmEpoch.ReplaceAllString(installed, "")
 }
 
 // DistroSource is the source package a distribution purl names in its
