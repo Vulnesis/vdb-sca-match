@@ -271,14 +271,21 @@ func staysOpen(starts []string, ranges []factRange, eco string) bool {
 	})
 }
 
-// Range is a range whose end can be read: Before is outside it, UpTo inside. VersionType may be empty.
+// Range is a range beside an unread one: Before is outside it, UpTo inside. VersionType may be empty.
 type Range struct{ VersionType, Start, Before, UpTo string }
 
 // StaysOpen is the rule of this package for others: whether a range from start with an end that nobody
-// can read stays open beside the readable ranges of the same vulnerability in the same registry.
-func StaysOpen(ecosystem, start string, readable []Range) bool {
-	ranges := make([]factRange, 0, len(readable))
-	for _, r := range readable {
+// can read stays open beside other ranges of the same vulnerability in the same registry. A range that
+// holds the start closes it, but one that ends at the start (UpTo) does not. A range closes nothing when
+// it has no end, "*", a commit or an end that nobody can read. A list of versions is such an end until
+// ver.PastList has read it.
+func StaysOpen(ecosystem, start string, beside []Range) bool {
+	ranges := make([]factRange, 0, len(beside))
+	for _, r := range beside {
+		end := strings.TrimSpace(cmp.Or(r.Before, r.UpTo))
+		if end == "" || end == "*" || ver.Unread(end) || ver.IsCommitHash("npm", end) { // a commit has no order in any ecosystem
+			continue
+		}
 		ranges = append(ranges, factRange{lower: r.Start, lt: r.Before, lte: r.UpTo, vt: r.VersionType})
 	}
 	return staysOpen([]string{start}, ranges, ecosystem)

@@ -1187,6 +1187,24 @@ func TestUnreadEndsOfJuniper(t *testing.T) {
 
 // The cases of the shared table with a second, readable range of the vulnerability. It closes the
 // range whose end is not read when it holds its start.
+func TestARangeWithoutAReadableEndClosesNothing(t *testing.T) {
+	const commit = "bbed8d28354e9d1c2f3a4b5c6d7e8f9012345678"
+	for _, start := range []string{"0", "", "unspecified", "1.0.0"} {
+		for _, r := range []Range{{}, {Before: "*"}, {UpTo: "*"}, {Before: "unspecified"}, {UpTo: "2.0.0, 2.1.0"}, {Before: commit}, {UpTo: commit}, {Before: " "}} {
+			r.Start = "0"
+			if !StaysOpen("npm", start, []Range{r}) {
+				t.Errorf("from %q beside %+v: closed", start, r)
+			}
+			if StaysOpen("npm", start, []Range{r, {Start: "0", Before: "2.0.0"}}) {
+				t.Errorf("from %q beside %+v and a readable range: open", start, r)
+			}
+		}
+	}
+	if !StaysOpen("npm", "1.0.0", []Range{{Start: "0", UpTo: "1.0.0"}}) {
+		t.Error("a range up to the start closes it")
+	}
+}
+
 func TestTheTableOfUnreadRanges(t *testing.T) {
 	raw, err := os.ReadFile("version/testdata/unread_ranges.json")
 	if err != nil {
