@@ -24,6 +24,8 @@
   {"end": "1.0.0-build.5", "want": "1.0.0-build.5"},
   {"end": "", "want": ""},
   {"end": "*", "want": "*"},
+  {"end": "21.1*", "want": "21.1*", "unread": true},
+  {"end": "22.2*-EVO", "want": "22.2*-EVO", "unread": true},
   {"end": "unspecified", "want": "unspecified", "unread": true},
   {"end": "Update 13", "want": "Update 13", "unread": true},
   {"end": "7.4.4,7.4.5", "want": "7.4.4,7.4.5", "unread": true},

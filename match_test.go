@@ -2,7 +2,9 @@ package match
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -98,6 +100,20 @@ func (f *fakeQuerier) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, 
 		return &fakeRows{rows: f.purl}, nil
 	case strings.Contains(sql, "CritRecord"):
 		return &fakeRows{rows: f.crit}, nil
+	case strings.Contains(sql, "LATERAL") && strings.Contains(sql, "CVEAlias"):
+		names := map[string][]string{}
+		for _, r := range f.alias {
+			for _, p := range [][2]string{{r[0].(string), r[1].(string)}, {r[1].(string), r[0].(string)}} {
+				if !isCVE(p[0]) && isCVE(p[1]) {
+					names[p[0]] = append(names[p[0]], p[1])
+				}
+			}
+		}
+		var rows [][]any
+		for id, cves := range names {
+			rows = append(rows, []any{id, slices.Min(cves), slices.Max(cves)})
+		}
+		return &fakeRows{rows: rows}, nil
 	case strings.Contains(sql, "CVEAlias"):
 		return &fakeRows{rows: f.alias}, nil
 	case strings.Contains(sql, "CVEAffected"):
@@ -306,7 +322,7 @@ func TestSuppress_AliasGroupAboveRange(t *testing.T) {
 // for no other: some advisories have a very large number of aliases.
 func TestAliasQueryNamesBothEnds(t *testing.T) {
 	q := &fakeQuerier{alias: [][]any{{"CVE-X", "GHSA-Y"}}}
-	groups, err := resolveAliasGroups(context.Background(), q, []string{"CVE-X", "GHSA-Y", "CVE-Z"})
+	groups, _, err := resolveAliasGroups(context.Background(), q, []string{"CVE-X", "GHSA-Y", "CVE-Z"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1125,6 +1141,147 @@ func TestAnUnreadEndOfAnotherBranch(t *testing.T) {
 		q := &fakeQuerier{versionRange: tc.rows, alias: [][]any{{"CVE-1", "GHSA-1"}}}
 		if got := cveSet(MatchDependencyMust(t, q, Dependency{Name: "x", Version: tc.version, Ecosystem: "npm"}))["CVE-1"].Method; got != tc.want {
 			t.Errorf("%s in %v: %q, want %q", tc.version, tc.rows, got, tc.want)
+		}
+	}
+}
+
+// The stored rows of cve.org for Junos OS (CVE-2023-22394) and Junos OS Evolved (CVE-2023-44189).
+func TestUnreadEndsOfJuniper(t *testing.T) {
+	between := func(start, before string) []any { return vr("CVE-1", "p", "affected", start, before) }
+	junos := [][]any{
+		between("*", "19.3R3-S7"), between("19.4", "19.4R2-S8, 19.4R3-S10"), between("20.1R1", "20.1*"),
+		between("20.2", "20.2R3-S6"), between("20.3", "20.3R3-S6"), between("20.4", "20.4R3-S5"),
+		between("21.1", "21.1R3-S5"), between("21.2", "21.2R3-S1"), between("21.3", "21.3R3"),
+		between("21.4", "21.4R2-S2, 21.4R3"), between("22.1", "22.1R1-S2, 22.1R2, 22.1R3-S1"),
+		vr("CVE-1", "p", "unaffected", "*", "18.2R1"),
+	}
+	evolved := [][]any{
+		between("0", "21.4R3-S4-EVO"), between("22.1", "22.1R3-S3-EVO"), between("22.2R1-EVO", "22.2*-EVO"),
+		between("22.3", "22.3R2-S2-EVO, 22.3R3-S1-EVO"), between("22.4", "22.4R2-S1-EVO, 22.4R3-EVO"), between("23.2", "23.2R2-EVO"),
+	}
+	for _, tc := range []struct {
+		version, want string
+		rows          [][]any
+	}{
+		{"19.4R1", "version-range:unknown", junos},
+		{"20.1R2", "version-range:unknown", junos},
+		{"21.1R2", "version-range:lessThan", junos},
+		{"21.1R3-S5", "version-range:unknown", junos}, // behind 19.4 and 20.1R1, whose ends are not read,
+		{"18.1R3", "", junos},
+		{"22.2R2-EVO", "version-range:unknown", evolved},
+		{"22.1R2-EVO", "version-range:lessThan", evolved},
+		{"22.1R3-S3-EVO", "", evolved},
+	} {
+		got := cveSet(MatchDependencyMust(t, &fakeQuerier{versionRange: tc.rows}, Dependency{Name: "junos os", Version: tc.version}))["CVE-1"].Method
+		if got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.version, got, tc.want)
+		}
+	}
+}
+
+// The cases of the shared table with a second, readable range of the vulnerability. It closes the
+// range whose end is not read when it holds its start.
+func TestTheTableOfUnreadRanges(t *testing.T) {
+	raw, err := os.ReadFile("version/testdata/unread_ranges.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Start, End, Version string
+		Beside              *struct{ Start, Before, UpTo string }
+		Counts              bool
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range cases {
+		if c.Beside == nil {
+			continue
+		}
+		n++
+		beside := vr("GHSA-1", "p2", "affected", c.Beside.Start, nil)
+		if c.Beside.Before != "" {
+			beside[6] = c.Beside.Before
+		} else {
+			beside[7] = c.Beside.UpTo
+		}
+		q := &fakeQuerier{versionRange: [][]any{vr("CVE-1", "p", "affected", c.Start, c.End), beside}, alias: [][]any{{"CVE-1", "GHSA-1"}}}
+		_, counts := cveSet(MatchDependencyMust(t, q, Dependency{Name: "x", Version: c.Version}))["CVE-1"]
+		if counts != c.Counts {
+			t.Errorf("%+v beside %+v: counts %v", c, *c.Beside, counts)
+		}
+	}
+	if n == 0 {
+		t.Fatal("no cases")
+	}
+}
+
+// The record of another CVE closes no end that is not read and shows no gap between branches, however
+// the alias table joins the two: Junos 19.4R1 lost CVE-2023-22394 and 21.1R2 lost CVE-2023-44189 so.
+func TestOnlyRecordsOfOneVulnerabilitySpeakForEachOther(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		alias [][]any
+		same  bool
+	}{
+		{"its own alias", [][]any{{"CVE-1", "GHSA-1"}}, true},
+		{"its own alias, and a bulletin for both CVEs", [][]any{{"BDU-1", "CVE-1"}, {"BDU-1", "CVE-2"}, {"CVE-1", "GHSA-1"}}, true},
+		{"a bulletin for both CVEs", [][]any{{"BDU-1", "CVE-1"}, {"BDU-1", "CVE-2"}, {"CVE-2", "GHSA-1"}}, false},
+		{"a direct link of two CVEs", [][]any{{"CVE-1", "CVE-2"}, {"CVE-2", "GHSA-1"}}, false},
+		{"a chain of two records", [][]any{{"CVE-1", "BDU-1"}, {"BDU-1", "GHSA-1"}, {"GHSA-1", "CVE-2"}}, false},
+		{"a bulletin that names a CVE of another package", [][]any{{"CVE-1", "GHSA-1"}, {"GHSA-1", "CVE-9"}}, false},
+		{"a chain to a CVE of another package", [][]any{{"CVE-1", "BDU-1"}, {"BDU-1", "GHSA-1"}, {"GHSA-1", "CVE-9"}}, false},
+	} {
+		others := [][]any{vr("BDU-1", "p3", "affected", "1.0", "1.1"), vr("CVE-2", "p4", "affected", "1.0", "1.1")}
+		for _, step := range []struct {
+			version, ifOther string
+			rows             [][]any
+		}{
+			{"19.5", "version-range:unknown", [][]any{
+				vr("CVE-1", "p", "affected", "19.4", "19.4R2-S8, 19.4R3-S10"), vr("CVE-1", "p", "affected", "*", nil), vr("GHSA-1", "p2", "affected", "19.1", "19.4.5"),
+			}},
+			{"21.1R2", "version-range:lessThan", [][]any{
+				vr("CVE-1", "p", "affected", "20.1", "23.4"), vr("GHSA-1", "p2", "affected", "20.1", "20.4"), vr("GHSA-1", "p2", "affected", "23.1", "23.4"),
+			}},
+		} {
+			want := step.ifOther
+			if tc.same {
+				want = ""
+			}
+			q := &fakeQuerier{versionRange: append(step.rows, others...), alias: tc.alias}
+			if got := cveSet(MatchDependencyMust(t, q, Dependency{Name: "junos os", Version: step.version}))["CVE-1"].Method; got != want {
+				t.Errorf("%s, %s: %q, want %q", tc.name, step.version, got, want)
+			}
+		}
+	}
+}
+
+// The names of the records are read only where such a decision is open.
+func TestAliasNamesAreReadOnlyWhereTheyDecide(t *testing.T) {
+	q := &fakeQuerier{
+		versionRange: [][]any{vr("CVE-1", "p", "affected", "1.0", "2.0"), vr("GHSA-1", "p2", "affected", "1.0", "2.0")},
+		alias:        [][]any{{"CVE-1", "GHSA-1"}},
+	}
+	MatchDependencyMust(t, q, Dependency{Name: "x", Version: "1.5", Ecosystem: "npm"})
+	if slices.ContainsFunc(q.queries, func(s string) bool { return strings.Contains(s, "LATERAL") && strings.Contains(s, "CVEAlias") }) {
+		t.Fatal("the names were read for a package without an open decision")
+	}
+}
+
+// Two sources state one span, and the finer one has a branch whose end is not read: 21.1R2 can be
+// inside it, so it is no gap.
+func TestAnUnreadBranchIsNoGap(t *testing.T) {
+	for _, tc := range []struct{ start, end, want string }{{"21.1R1", "21.1*", "version-range:lessThan"}, {"22.1", "22.1*", ""}} {
+		q := &fakeQuerier{
+			versionRange: [][]any{
+				vr("CVE-1", "p", "affected", "20.1", "23.4"),
+				vr("GHSA-1", "p2", "affected", "20.1", "20.4"), vr("GHSA-1", "p2", "affected", "23.1", "23.4"), vr("GHSA-1", "p2", "affected", tc.start, tc.end),
+			},
+			alias: [][]any{{"CVE-1", "GHSA-1"}},
+		}
+		if got := cveSet(MatchDependencyMust(t, q, Dependency{Name: "junos os", Version: "21.1R2"}))["CVE-1"].Method; got != tc.want {
+			t.Errorf("%s to %s: %q, want %q", tc.start, tc.end, got, tc.want)
 		}
 	}
 }

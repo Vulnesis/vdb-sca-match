@@ -98,6 +98,36 @@ func TestLineEnd(t *testing.T) {
 	}
 }
 
+// A pre-release of the start comes before a range whose end is not read; a release behind it is not known.
+func TestWithinAnUnreadEnd(t *testing.T) {
+	raw, err := os.ReadFile("testdata/unread_ranges.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Start, End, Version string
+		Type                string // any when empty
+		Before              bool
+		Beside              json.RawMessage // another range of the vulnerability: TestTheTableOfUnreadRanges
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	for _, c := range cases {
+		if c.Beside != nil {
+			continue
+		}
+		for _, versionType := range []string{"", "custom", "semver"} {
+			if c.Type != "" && c.Type != versionType {
+				continue
+			}
+			if in, known := Within("", versionType, c.Version, c.Start, c.End, ""); in || known != c.Before {
+				t.Errorf("%q %+v: in %v, known %v", versionType, c, in, known)
+			}
+		}
+	}
+}
+
 func TestWithinAnEndThatNamesAnUpdate(t *testing.T) {
 	for _, c := range []struct {
 		version, before, upTo string

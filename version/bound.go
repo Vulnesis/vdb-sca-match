@@ -100,14 +100,14 @@ func Bounds(start, lessThan, lessThanOrEqual string) (string, string, string) {
 }
 
 // Unread reports the end of a range that names no version, or more than one: "unspecified",
-// "4.5.5.2 or later", "7.4.4,7.4.5" and "< 6.0.2, < 5.2.6". Compared as text it could come after
+// "4.5.5.2 or later", "21.1*", "7.4.4,7.4.5" and "< 6.0.2, < 5.2.6". Compared as text it could come after
 // every number.
 func Unread(end string) bool {
 	if m := signedEnd.FindStringSubmatch(end); m != nil {
 		end = m[2]
 	}
 	end, _ = LineEnd(strings.TrimSpace(boundVersion(end)))
-	return end != "" && end != "*" && (IsSegmentWildcard(end) || strings.ContainsAny(end, " \t\n<>=,|") || !strings.ContainsAny(end, "0123456789"))
+	return end != "" && end != "*" && (IsSegmentWildcard(end) || strings.ContainsAny(end, " \t\n<>=,|*") || !strings.ContainsAny(end, "0123456789"))
 }
 
 // NamesNoStart reports the start of a range that names no version: none at all, "*" or "unspecified".

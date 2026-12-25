@@ -99,13 +99,17 @@ func MatchDependency(ctx context.Context, q Querier, dep Dependency) ([]Match, e
 	// specific version evidence. Fail-soft — on alias-query error each cveId is
 	// its own singleton group (single-record Rule 1 still applies).
 	if len(seen) > 0 {
-		groupOf, err := resolveAliasGroups(ctx, q, unionKeys(seen, facts))
+		groupOf, pairs, err := resolveAliasGroups(ctx, q, unionKeys(seen, facts))
 		if err != nil {
 			log.Printf("[match] alias-group error for %s: %v", dep.Key, err)
 			groupOf = nil
 		}
-		applyWildcardSuppression(seen, facts, groupOf, dep.Ecosystem)
-		applyFinerBranchRanges(seen, facts, groupOf, dep.Version, dep.Ecosystem)
+		sameOf, err := sameVulnerability(ctx, q, openDecisions(seen, facts, groupOf, dep.Version, dep.Ecosystem), pairs)
+		if err != nil {
+			log.Printf("[match] alias names error for %s: %v", dep.Key, err) // each id stands alone
+		}
+		applyWildcardSuppression(seen, facts, groupOf, sameOf, dep.Ecosystem)
+		applyFinerBranchRanges(seen, facts, sameOf, dep.Version, dep.Ecosystem)
 	}
 
 	// 4. CRIT tagging — runs AFTER suppression so it never resurrects or tags a
