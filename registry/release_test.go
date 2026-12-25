@@ -1,6 +1,14 @@
 package registry
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+var (
+	hash   = strings.Repeat("0a", 20)
+	digest = "sha256:" + strings.Repeat("0a", 32)
+)
 
 func TestRelease(t *testing.T) {
 	type r [3]string
@@ -9,7 +17,7 @@ func TestRelease(t *testing.T) {
 		same bool
 	}{
 		"go, both names and v":       {r{"golang", "golang.org/x/net", "0.1.0"}, r{"go", "golang.org/x/net", "v0.1.0"}, true},
-		"github in capitals":         {r{"golang", "github.com/Siderolabs/Talos/pkg/x", "v0.11.3"}, r{"go", "github.com/siderolabs/talos/pkg/x", "0.11.3"}, true},
+		"github in capitals":         {r{"golang", "github.com/Example/Tool/pkg/x", "v0.11.3"}, r{"go", "github.com/example/tool/pkg/x", "0.11.3"}, false},
 		"folder in capitals":         {r{"go", "github.com/a/b/X", "v1.0.0"}, r{"go", "github.com/a/b/x", "v1.0.0"}, false},
 		"another host in capitals":   {r{"go", "example.org/A", "v1.0.0"}, r{"go", "example.org/a", "v1.0.0"}, false},
 		"incompatible":               {r{"go", "example.org/a", "v2.0.0+incompatible"}, r{"go", "example.org/a", "v2.0.0"}, false},
@@ -26,7 +34,13 @@ func TestRelease(t *testing.T) {
 		"cargo":                      {r{"cargo", "serde_json", "1.0.0"}, r{"cargo", "Serde-Json", "1.0.0"}, true},
 		"gem in capitals":            {r{"gem", "RedCloth", "4.3.2"}, r{"rubygems", "redcloth", "4.3.2"}, false},
 		"gem":                        {r{"gem", "RedCloth", "4.3.2"}, r{"rubygems", "RedCloth", "4.3.2"}, true},
-		"an action's tag":            {r{"github-actions", "actions/checkout", "v4"}, r{"actions", "actions/checkout", "4"}, false},
+		"go commit, another folder":  {r{"go", "github.com/A/b/X", "v0.0.0-20260928144638-8216e699c2b6"}, r{"go", "github.com/a/b/x", "v0.0.0-20260928144638-8216e699c2b6"}, false},
+		"go, its page":               {r{"go-dev", "example.org/a", "v1.0.0"}, r{"golang", "example.org/a", "1.0.0"}, true},
+		"an action's commit":         {r{"github-actions", "example/build", hash}, r{"actions", "example/build", hash}, true},
+		"image and image":            {r{"oci", "tool", digest}, r{"docker", "tool", digest}, false},
+		"image, one type":            {r{"docker", "example/tool", digest}, r{"docker", "example/tool", digest}, true},
+		"cask and formula":           {r{"homebrew-cask", "tool", "1.0"}, r{"homebrew", "tool", "1.0"}, false},
+		"chainguard and wolfi":       {r{"chainguard", "tool", "1.0-r0"}, r{"wolfi", "tool", "1.0-r0"}, false},
 		"another registry":           {r{"npm", "black", "1.0.0"}, r{"pypi", "black", "1.0.0"}, false},
 		"another version":            {r{"npm", "a", "1.0.0"}, r{"npm", "a", "1.0.0-beta"}, false},
 		"a registry we do not know":  {r{"conda", "a", "1.0"}, r{"conda", "a", "1.0"}, true},
@@ -37,7 +51,15 @@ func TestRelease(t *testing.T) {
 			t.Errorf("%s: %q and %q, want same = %v", name, a, b, c.same)
 		}
 	}
-	for _, c := range []r{{"npm", "a", ""}, {"npm", "a", "*"}, {"npm", "a", "all"}, {"npm", " ", "1.0.0"}, {"", "a", "1.0.0"}} {
+	for _, c := range []r{
+		{"npm", "a", ""}, {"npm", "a", "*"}, {"npm", "a", "all"}, {"npm", " ", "1.0.0"}, {"", "a", "1.0.0"},
+		{"npm", "a", "latest"}, {"npm", "a", "1.x"}, {"npm", "a", "^1.0.0"}, {"npm", "a", ">=1.0.0 <2"}, {"npm", "a\n1", "1.0.0"},
+		{"deb", "a", "1.0-1"}, {"rpm", "a", "1.0-1"}, {"apk", "a", "1.0-r1"},
+		{"github-actions", "example/build", "v4"}, {"actions", "example/build", "v4.0.0"}, {"actions", "example/build", hash[:7]},
+		{"github", "example/build", "v1.0.0"},
+		{"docker", "example/tool", "1.0.0"}, {"oci", "tool", "latest"}, {"dockerhub", "example/tool", "3.20"}, {"container", "tool", "1"},
+		{"packagist", "example/tool", "dev-main"}, {"composer", "example/tool", "1.x-dev"}, {"composer", "example/tool", "2.1-dev"}, {"composer", "example/tool", "dev-fix-2"},
+	} {
 		if got := Release(c[0], c[1], c[2]); got != "" {
 			t.Errorf("%q names no release, got %q", c, got)
 		}
