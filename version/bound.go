@@ -32,22 +32,37 @@ func boundVersion(bound string) string {
 // updateOf is a version with an update, a patch, a build or a date behind it.
 var updateOf = regexp.MustCompile(`(?i)^v?((?:\d{1,18}\.)*)(\d{1,18})\s+(?:(?:update|patch|hotfix|build|sp|service pack|cu|fp|hf|tcu|interim fix|u)\s?\d+[a-z]?(?:\s(?:hf|patch|hotfix|build)\s?\d+)?|\(\s?\d{4}/\d{1,2}/\d{1,2}\s?\))$`)
 
+// anyOf is a line of versions: "1.x", "8.0.x.x", "2.*".
+var anyOf = regexp.MustCompile(`(?i)^v?((?:\d{1,18}\.)*)(\d{1,18})(?:\.[x*]+)+$`)
+
 // LineEnd reads the end of a range that names an update of a version ("3.1 Update 13", "8.0 U2b",
 // "7.4.4 build 9403", "2.1.3.0 (2021/12/06)") as the version line behind it: "3.2", "8.1",
 // "7.4.5". That version is outside the range, also when the range includes its end: "up to and
-// including 24.0.0 Interim Fix 009" is "below 24.0.1". Everything else, such as "4.5.5.2 or
-// later" and lists of versions, is returned as it is, with false.
+// including 24.0.0 Interim Fix 009" is "below 24.0.1". "1.x" is all of 1, so it ends at "2".
+// Everything else, such as "4.5.5.2 or later" and lists of versions, is returned as it is, with
+// false.
 //
 // safe_harbour_line_end in the database reads the same ends. Both are tested with the cases of
 // testdata/line_ends.json, so change them together.
 func LineEnd(end string) (string, bool) {
 	m := updateOf.FindStringSubmatch(strings.TrimSpace(end))
 	if m == nil {
+		m = anyOf.FindStringSubmatch(strings.TrimSpace(end))
+	}
+	if m == nil {
 		return end, false
 	}
 	last, _ := new(big.Int).SetString(m[2], 10)
 
 	return m[1] + last.Add(last, big.NewInt(1)).String(), true
+}
+
+// Unread reports the end of a range that names no version, or more than one: "unspecified",
+// "4.5.5.2 or later", "7.4.4,7.4.5", and "<4.4.13", where nobody can say whether 4.4.13 is inside.
+// Compared as text it could come after every number.
+func Unread(end string) bool {
+	end, _ = LineEnd(strings.TrimSpace(end))
+	return end != "" && end != "*" && (IsSegmentWildcard(end) || strings.ContainsAny(end, " \t\n<>=,|") || !strings.ContainsAny(end, "0123456789"))
 }
 
 // startOf is the first version of a lower bound with a wildcard segment: a range from

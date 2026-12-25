@@ -51,6 +51,10 @@ func Within(ecosystem, versionType, version, lowerBound, lessThan, lessThanOrEqu
 		lowerUnparsed = !parsed
 	}
 
+	if end := lessThan + lessThanOrEqual; Unread(end) {
+		return false, false
+	}
+
 	// Check lessThan upper bound (exclusive)
 	if lessThan != "" {
 		cmp, parsed := compareWithScheme(scheme, version, lessThan)

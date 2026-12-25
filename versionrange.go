@@ -565,17 +565,13 @@ func rowEndsAtCommit(r affRow, eco string) bool {
 	return ver.IsCommitHash("npm", r.lessThan+r.lessThanOrEqual)
 }
 
-// endsUnread reports a range whose end names no version: "unspecified", "4.5.5.2 or later", or a list.
+// endsUnread reports a range whose end names no version (ver.Unread).
 func endsUnread(r affRow) bool {
 	end := strings.TrimSpace(r.lessThan)
 	if end == "" {
 		end = strings.TrimSpace(r.lessThanOrEqual)
 	}
-	if end == "" {
-		return false
-	}
-	end, _ = ver.LineEnd(end)
-	return strings.ContainsAny(end, " \t\n") || !strings.ContainsAny(end, "0123456789")
+	return ver.Unread(end)
 }
 
 // commitStart names where a range in commits starts. A commit belongs to one repository, but every

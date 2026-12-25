@@ -61,13 +61,19 @@ func TestLineEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cases []struct{ End, Want string }
+	var cases []struct {
+		End, Want string
+		Unread    bool
+	}
 	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
 		t.Fatalf("%d cases, %v", len(cases), err)
 	}
 	for _, c := range cases {
 		if got, read := LineEnd(c.End); got != c.Want || read != (c.End != c.Want) {
 			t.Errorf("%q: %q, %v, want %q", c.End, got, read, c.Want)
+		}
+		if got := Unread(c.End); got != c.Unread {
+			t.Errorf("%q unread: %v, want %v", c.End, got, c.Unread)
 		}
 	}
 }
@@ -85,7 +91,16 @@ func TestWithinAnEndThatNamesAnUpdate(t *testing.T) {
 		{"1.2.0", "", "1.2.0", true, true},
 		{"1.2.1", "", "1.2.0", false, true},
 		{"5.0.0", "", "4.5.5 or later", false, false},
+		{"1.5.0", "", "1.x", true, true},
+		{"1.5.0", "1.x", "", true, true},
+		{"2.0.0", "", "1.x", false, true},
+		{"5.0.0", "<4", "", false, false},
+		{"5.0.0", "", "4.1,4.2", false, false},
+		{"0.9.0", "<4", "", false, true},
 	} {
+		if in, ok := Within("generic", "", c.version, "1.0.0", c.before, c.upTo); in != c.in || ok != c.ok {
+			t.Errorf("generic %+v: %v, %v", c, in, ok)
+		}
 		if in, ok := Within("npm", "", c.version, "1.0.0", c.before, c.upTo); in != c.in || ok != c.ok {
 			t.Errorf("%+v: %v, %v", c, in, ok)
 		}

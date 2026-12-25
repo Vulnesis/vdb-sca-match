@@ -1062,8 +1062,13 @@ func TestAnUnreadEndStaysOpen(t *testing.T) {
 	}{
 		{"alone", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified")}},
 		{"or later", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0 or later")}},
+		{"a sign in the end", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "<2.0.0")}},
+		{"a list without spaces", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0,2.1.0")}},
+		// Another record says all versions, and nothing says that there is a fix.
+		{"beside all versions", "2.31.0", "version-range:wildcard", [][]any{vr("CVE-1", "p", "affected", "*", nil), vr("GHSA-1", "p2", "affected", "1.0.0", "unspecified")}},
 		{"beside a readable end", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("GHSA-1", "p2", "affected", "1.0.0", "2.20.0")}},
 		{"beside another end nobody can read", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("GHSA-1", "p2", "affected", "1.0.0", "n/a")}},
+		{"beside a fix in a commit and a listed version", "5.1.2", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "5.1", "unspecified"), vr("CVE-1", "p", "affected", "*", "c953baa084607dd1d84c3bfcce3cf6a87c3e6e05"), vr("CVE-1", "p", "affected", "5.1", nil)}},
 		{"beside a listed version", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("CVE-1", "p", "affected", "1.5.0", nil)}},
 		{"an update of an older version", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "0", "2.0 Update 13")}},
 		{"an update of this version", "2.0", "version-range:lessThan", [][]any{vr("CVE-1", "p", "affected", "0", "2.0 Update 13")}},
@@ -1072,6 +1077,29 @@ func TestAnUnreadEndStaysOpen(t *testing.T) {
 		q := &fakeQuerier{versionRange: tc.rows, alias: [][]any{{"CVE-1", "GHSA-1"}}}
 		if got := cveSet(MatchDependencyMust(t, q, Dependency{Name: "x", Version: tc.version, Ecosystem: "pypi"}))["CVE-1"].Method; got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Only the end of a range is read as the line behind it. As a start and as a listed version, "14.*" is 14.
+func TestALineAsStartAndAsVersion(t *testing.T) {
+	for _, tc := range []struct {
+		version, start string
+		end            any
+		want           bool
+	}{
+		{"13.9.0", "14.*", "16.0.0", false},
+		{"14.0.0", "14.*", "16.0.0", true},
+		{"14.21.3", "14.*", "16.0.0", true},
+		{"13.9.0", "14.*", nil, false},
+		{"14.21.3", "14.*", nil, true},
+		{"15.0.0", "14.*", nil, false},
+		{"14.21.3", "14.0", "14.*", true},
+		{"15.0.0", "14.0", "14.*", false},
+	} {
+		q := &fakeQuerier{versionRange: [][]any{vr("CVE-1", "p", "affected", tc.start, tc.end)}}
+		if got := len(MatchDependencyMust(t, q, Dependency{Name: "node", Version: tc.version, Ecosystem: "npm"})) > 0; got != tc.want {
+			t.Errorf("%+v: %v", tc, got)
 		}
 	}
 }

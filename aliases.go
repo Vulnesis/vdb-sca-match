@@ -83,11 +83,12 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 	groupBounded := map[string]bool{}
 	groupAnySpecific := map[string]bool{}
 	groupOpenRange := map[string]bool{}
+	groupReadableEnd := map[string]bool{} // an end that names a version; a commit places no version
 	group := map[string]affectedFacts{}
 	for cveID, f := range facts {
 		g := groupKey(cveID)
 		if f.hasBounded {
-			groupBounded[g] = true
+			groupBounded[g], groupReadableEnd[g] = true, true
 		}
 		if f.hasSpecific {
 			groupAnySpecific[g] = true
@@ -142,7 +143,7 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 			seen[cveID] = m
 			continue
 		}
-		if neverFixed || m.isCoarse && facts[cveID].hasUnreadEnd && !groupBounded[groupKey(cveID)] {
+		if neverFixed || m.isCoarse && facts[cveID].hasUnreadEnd && !groupReadableEnd[groupKey(cveID)] {
 			continue
 		}
 		// Wildcard/coarse-only evidence in a group that has specifics → false
