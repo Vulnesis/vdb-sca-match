@@ -1,15 +1,19 @@
 package match
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/rand"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	ver "github.com/Vulnesis/vdb-sca-match/version"
 )
 
 // The read that leaves out the records which cannot hold the installed version gives the same answer
@@ -32,8 +36,10 @@ func TestOwnRecordsAnswerAsTheWholeRead(t *testing.T) {
 	versions := []string{"", "0", "0.0.0", "*", "-", "n/a", "1", "1.0", "1.2", "1.2.0", "1.2.0.0", "v1.2", "1.2.3", "1.2.3-1", "1.2.3-r0", "1.2.3-r4", "1.2.3-10.amzn2023",
 		"1.2.3-1+deb12u1", "1.2.3~rc1", "1.2.3_p1", "1.2.3a", "1.2.*", "1.2.x", "1.2.3+", "1.2-1.4", "1.3", "1.10", "1.10.0-1", "2", "2.0.0", "02.0", "2.0-3", "10.4",
 		"1:1.2.3-1", "0:1.2.3-1", "0:1.3-1", "2:0.9", "20240101", "<1.2.3", "< 2.0", ">=1.0, <1.2.3", ">= 1.2", "= 1.2.3", "1.1, 1.2.3, 2.0", "2.2.3,1.1.7", "1.2 and later",
-		"unspecified", "9fceb02d0ae598e95dc970b74767f19372d61af8", "1234567", "1.2.3 ", "1.2.3.4.5", "1.2.3-1ubuntu2", "1.2.3^git1"}
-	ordinary := []string{"0", "0.5-1", "0.9.1", "1.0", "1.1.9-2", "1.2", "1.2.3-1", "1.2.3-1+deb12u1", "1.2.3-r4", "1.2.4", "1.3", "1.10.0-1", "2.0.0", "2.0-3", "10.4", "20240101"}
+		"unspecified", "9fceb02d0ae598e95dc970b74767f19372d61af8", "1234567", "1.2.3 ", "1.2.3.4.5", "1.2.3-1ubuntu2", "1.2.3^git1",
+		"1+20230101-1", "1.2+20190417-1", "1.2~9-1", "2.0+5-1", "1.02.1-r0", "1.02-r0", "1.2.03", "01.3", "2024.02.0-r0"}
+	ordinary := []string{"0", "0.5-1", "0.9.1", "1.0", "1.1.9-2", "1.2", "1.2.3-1", "1.2.3-1+deb12u1", "1.2.3-r4", "1.2.4", "1.3", "1.10.0-1", "2.0.0", "2.0-3", "10.4", "20240101",
+		"1+20230101-1", "1.2+20190417-1", "1.02-r0", "1.2.03"}
 	ends := append([]string{"", "", "", "", "", ""}, versions...)
 	statuses := []string{"affected", "affected", "affected", "affected", "affected", "Affected ", "unaffected", "unknown", "git"}
 	changes := []string{"", "", "", "", "", "", "", `[{"at":"1.2.4","status":"unaffected"}]`, `[{"at":"1.2.2","status":"affected"}]`, "junk"}
@@ -128,13 +134,30 @@ func TestOwnRecordsAnswerAsTheWholeRead(t *testing.T) {
 		}
 	}
 
+	// With a CPE or a purl every record is read, as for a version of no known form: a record that does
+	// not match can contradict the match that these found.
+	reads := &orderedRows{Querier: conn}
+	recordsRead := func(dep Dependency) int {
+		dep.Name, dep.Ecosystem, dep.Release, dep.Key = "acme", "debian", "debian:12", "acme"
+		if _, _, err := matchVersionRange(ctx, reads, dep); err != nil {
+			t.Fatal(err)
+		}
+		return reads.read
+	}
+	all, plain := recordsRead(Dependency{Version: "junk"}), recordsRead(Dependency{Version: "1.2.3-1"})
+	cpe := recordsRead(Dependency{Version: "1.2.3-1", Cpe: "cpe:2.3:a:acme:acme:1.2.3:*:*:*:*:*:*:*"})
+	purl := recordsRead(Dependency{Version: "1.2.3-1", Purl: "pkg:deb/debian/acme@1.2.3-1"})
+	if plain >= all || cpe != all || purl != all {
+		t.Errorf("records read: %d of %d, with a CPE %d, with a purl %d", plain, all, cpe, purl)
+	}
+
 	limit, own := versionRangeCVELimit, readsWhole
 	defer func() { versionRangeCVELimit, readsWhole = limit, own }()
 	versionRangeCVELimit = 1 << 30
 	db := &orderedRows{Querier: conn}
 	left := 0
 	for _, eco := range [][2]string{{"debian", "debian:12"}, {"wolfi", ""}, {"amazon", "amazon:2023"}, {"alpine", "alpine:v3.18"}} {
-		for _, installed := range []string{"1.2.3-1", "1.2.3", "1.2", "1.2.0", "1.2.3-r3", "1.2.3-10.amzn2023", "1:1.2.3-1", "0:1.2.3-1", "1.2.3~rc1", "1.10", "2.0", "2", "0.9", "0", "1.2.3a", "1.2.3-1+deb12u1", "30000000", "v1.2.3", " 1.2.3", "junk", "1.2.3^git1"} {
+		for _, installed := range []string{"1.2.3-1", "1.2.3", "1.2", "1.2.0", "1.2.3-r3", "1.2.3-10.amzn2023", "1:1.2.3-1", "0:1.2.3-1", "1.2.3~rc1", "1.10", "2.0", "2", "0.9", "0", "1.2.3a", "1.2.3-1+deb12u1", "1+20230101-1", "1.2+5-1", "1.02.1-r0", "30000000", "v1.2.3", " 1.2.3", "junk", "1.2.3^git1"} {
 			dep := Dependency{Name: "acme", Version: installed, Ecosystem: eco[0], Release: eco[1], Key: "acme"}
 			answers := map[bool]map[string]Match{}
 			for _, whole := range []bool{true, false} {
@@ -210,4 +233,72 @@ func rowsOf(rows, affected [][]any, id string) string {
 		}
 	}
 	return out
+}
+
+// Two versions with different numbers have the order of these in every distribution, or a record would
+// be left out that holds the version. Not tested are two comparisons that are wrong themselves and in
+// which leaving out is right: "semver" and a lookup without an ecosystem take 2-5 for 2.5.
+func TestNumbersHaveTheOrderOfTheVersions(t *testing.T) {
+	rnd := rand.New(rand.NewSource(1))
+	numbers := []string{"0", "1", "2", "3", "5", "9", "10", "11", "15", "100", "20230101", "00", "01", "02", "010"}
+	letters := []string{"rc1", "git1", "git20230101", "deb12u1", "dfsg", "dfsg1", "a", "beta2", "p1", "ubuntu0.22.04.1", "bp155.2"}
+	forms := map[string]struct{ signs, ends []string }{
+		"debian": {[]string{"+", "~", "-", "."}, []string{"-1", "-1.1", "-0ubuntu1", "-2+b1", "-1~bpo12+1", ""}},
+		"ubuntu": {[]string{"+", "~", "-", "."}, []string{"-1", "-0ubuntu1", "-1ubuntu0.2", "-1build1", ""}},
+		"redhat": {[]string{"+", "~", "^", "_", "."}, []string{"-1.el9", "-3.el9_2", "-10", "-1.module+el8.9.0+1+abc", ""}},
+		"amazon": {[]string{"+", "~", "^", "_", "."}, []string{"-1.amzn2023", "-10.amzn2023.0.2", "-1", ""}},
+		"suse":   {[]string{"+", "~", "^", "_", "."}, []string{"-1.1", "-150400.3.5.1", "-1", ""}},
+		"alpine": {[]string{"_", "."}, []string{"-r0", "-r1", "-r10", ""}},
+		"wolfi":  {[]string{"_", "."}, []string{"-r0", "-r1", "-r10", ""}},
+		"arch":   {[]string{"+", "~", "_", "."}, []string{"-1", "-2", "-1.1", "-10", ""}},
+	}
+	pick := func(from []string) string { return from[rnd.Intn(len(from))] }
+	for eco, form := range forms {
+		version := func() string {
+			v := pick(numbers)
+			for range rnd.Intn(4) {
+				v += "." + pick(numbers)
+			}
+			for range rnd.Intn(3) / 2 * (1 + rnd.Intn(2)) {
+				v += pick(form.signs) + pick(append(letters, numbers...))
+			}
+			return v + pick(form.ends)
+		}
+		compared, bad := 0, 0
+		for range 200000 {
+			a, b := version(), version()
+			x, y := numbersOf(a), numbersOf(b)
+			if x == "" || y == "" || x == y {
+				continue
+			}
+			want := 0
+			p, q := strings.Split(x, "."), strings.Split(y, ".")
+			for i := 0; want == 0 && i < len(p) && i < len(q); i++ {
+				m, _ := strconv.Atoi(p[i])
+				n, _ := strconv.Atoi(q[i])
+				want = cmp.Compare(m, n)
+			}
+			want = cmp.Or(want, cmp.Compare(len(p), len(q)))
+			got, ok := ver.Compare(eco, "", a, b)
+			compared++
+			if ok && got != want {
+				if bad++; bad < 6 {
+					t.Errorf("%s: %q against %q is %d, by their numbers %d", eco, a, b, got, want)
+				}
+			}
+		}
+		if bad > 0 || compared < 20000 {
+			t.Errorf("%s: %d of %d pairs have another order", eco, bad, compared)
+		}
+	}
+	for _, v := range []string{"5+20230101-1.amzn2023", "3~9-10", "1.02.1-r0", "2.02-r0", "1.2.3.04-1", "02.0", "1:2.0-1", "v1.2", "1.2a", "*", ""} {
+		if n := numbersOf(v); n != "" {
+			t.Errorf("%q: %q, want none", v, n)
+		}
+	}
+	for v, want := range map[string]string{"6.1.0-3": "6.1", "0": "0", "0.0.0": "0", "2.0+git1-1": "2", "10.20.30.40": "10.20.30"} {
+		if n := numbersOf(v); n != want {
+			t.Errorf("%q: %q, want %q", v, n, want)
+		}
+	}
 }

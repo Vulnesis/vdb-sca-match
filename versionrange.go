@@ -216,7 +216,11 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	var rows pgx.Rows
 	var err error
 	if readsWhole(dep) {
-		rows, err = ownRecords(ctx, q, dep.Version, distroNameExpr("a"), outerEco, args)
+		version := dep.Version
+		if dep.Cpe != "" || dep.Purl != "" {
+			version = "" // nothing is left out: a record that does not match can still contradict a match by CPE or purl
+		}
+		rows, err = ownRecords(ctx, q, version, distroNameExpr("a"), outerEco, args)
 	} else {
 		rows, err = q.Query(ctx, fmt.Sprintf(`
 		SELECT a."cveId", a.uuid, a.source, v.status, v."versionType",

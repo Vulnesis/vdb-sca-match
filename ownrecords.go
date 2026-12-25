@@ -1,7 +1,6 @@
 package match
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -14,9 +13,14 @@ import (
 // pre-release or a build. Such versions have the order of their first three numbers in every
 // distribution and in semver, which reads no more than three. An epoch, a "v" (rpm puts it
 // before the numbers), a letter in the numbers, a wildcard, a list or a commit is not of this form.
-const numbered = `(?:[.][0-9]{1,18}){0,2})(?:[.][0-9]{1,18})*(?:[-~+][0-9A-Za-z][-0-9A-Za-z.+~_]*)?$`
+// Neither is a digit right after "+" or "~", which rpm reads as the next number (2.0+2019 is after
+// 2.0.1), nor a zero before a number, which apk orders as text (1.02 is before 1.1).
+const (
+	number   = `(?:0|[1-9][0-9]{0,17})`
+	numbered = `(?:[.]` + number + `){0,2})(?:[.]` + number + `)*(?:(?:-[0-9A-Za-z]|[~+][A-Za-z])[-0-9A-Za-z.+~_]*)?$`
+)
 
-var numberedVersion = regexp.MustCompile("^([0-9]{1,18}" + numbered)
+var numberedVersion = regexp.MustCompile("^(" + number + numbered)
 
 // numbersOf returns the first three numbers of a version without the zeros at the end, "6.1" for
 // 6.1.0-3, or "" for another form.
@@ -26,9 +30,6 @@ func numbersOf(version string) string {
 		return ""
 	}
 	parts := strings.Split(m[1], ".")
-	for i, p := range parts {
-		parts[i] = cmp.Or(strings.TrimLeft(p, "0"), "0")
-	}
 	for len(parts) > 1 && parts[len(parts)-1] == "0" {
 		parts = parts[:len(parts)-1]
 	}
@@ -37,14 +38,14 @@ func numbersOf(version string) string {
 
 // numbersSQL is numbersOf in SQL, as an array that compares as numbers. It is NULL for another form.
 func numbersSQL(version string) string {
-	return `string_to_array(regexp_replace((regexp_match(` + version + `, '^([0-9]{1,18}` + numbered + `'))[1], '([.]0+)+$', ''), '.')::numeric[]`
+	return `string_to_array(regexp_replace((regexp_match(` + version + `, '^(` + number + numbered + `'))[1], '([.]0+)+$', ''), '.')::numeric[]`
 }
 
 // otherVersionSQL is true for a row that lists one version, and that is not the one whose numbers are
 // $n. Debian lists each affected version in a row of its own, a million for linux, so they are
 // compared as text.
 func otherVersionSQL(row string, n int) string {
-	return fmt.Sprintf(`COALESCE(NOT starts_with(%[1]s.version, $%[2]d::text) AND %[1]s.version ~ '^(?:[1-9][0-9]{0,17}`+numbered+`' AND %[1]s.version !~ '[.]0[0-9]', false)`, row, n)
+	return fmt.Sprintf(`COALESCE(NOT starts_with(%[1]s.version, $%[2]d::text) AND %[1]s.version ~ '^(?:[1-9][0-9]{0,17}`+numbered+`', false)`, row, n)
 }
 
 // canHoldSQL is false for an affected row that certainly does not hold the version whose numbers are
