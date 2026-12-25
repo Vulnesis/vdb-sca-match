@@ -13,6 +13,7 @@ var (
 	openPart       = regexp.MustCompile(`(^|[.-])[xX]([.-]|$)`)
 	commitHash     = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 	imageDigest    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	fullVersion    = regexp.MustCompile(`^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
 )
 
 // spellings are other names of the very same registry. sameAs is not used here: it also joins
@@ -20,10 +21,13 @@ var (
 var spellings = map[string]string{"actions": "github-actions", "githubactions": "github-actions", "go-dev": "go"}
 
 // fixedBy says what a version must look like where every other one is a name that can move to
-// another content: the tag of an image, or the tag or branch of a repository.
+// another content: the tag of an image, or the tag or branch of a repository. npm, Cargo and Go
+// publish only full versions there: "4" and "v1" are ranges, "next-14" is a tag.
 var fixedBy = map[string]*regexp.Regexp{
 	"oci": imageDigest, "docker": imageDigest, "container": imageDigest, "dockerhub": imageDigest,
 	"github-actions": commitHash, "github": commitHash, "gitlab": commitHash, "bitbucket": commitHash,
+	"swift": commitHash, "carthage": commitHash, "terraform": commitHash,
+	"npm": fullVersion, "cargo": fullVersion, "go": fullVersion,
 }
 
 // Release identifies one release of one package, however its registry's rules let the package
@@ -43,8 +47,8 @@ func Release(ecosystem, name, version string) string {
 	if eco == "" || name == "" || NoSingle(eco) || strings.ContainsFunc(eco+name+version, unicode.IsControl) {
 		return ""
 	}
-	// "latest", "main", "all" and "*" have no digit.
-	if !strings.ContainsAny(version, "0123456789") || strings.ContainsAny(version, "*<>=^~|, ") || openPart.MatchString(version) {
+	// "latest", "main", "all" and "*" have no digit. "${lib2.version}" was never filled in.
+	if !strings.ContainsAny(version, "0123456789") || strings.ContainsAny(version, "*<>=^~|, $") || strings.Contains(name, "${") || openPart.MatchString(version) {
 		return ""
 	}
 	if form, ok := fixedBy[eco]; ok && !form.MatchString(version) {
@@ -59,6 +63,10 @@ func Release(ecosystem, name, version string) string {
 		name = strings.ReplaceAll(strings.ToLower(name), "_", "-")
 	case "nuget":
 		name, version = strings.ToLower(name), strings.ToLower(version)
+	case "maven", "clojars":
+		if strings.HasSuffix(strings.ToUpper(version), "-SNAPSHOT") {
+			return "" // built again and again
+		}
 	case "packagist":
 		name = strings.ToLower(name)
 		if v := strings.ToLower(version); strings.HasPrefix(v, "dev-") || strings.HasSuffix(v, "-dev") || strings.Contains(v, "#") {

@@ -41,6 +41,10 @@ func TestRelease(t *testing.T) {
 		"image, one type":            {r{"docker", "example/tool", digest}, r{"docker", "example/tool", digest}, true},
 		"cask and formula":           {r{"homebrew-cask", "tool", "1.0"}, r{"homebrew", "tool", "1.0"}, false},
 		"chainguard and wolfi":       {r{"chainguard", "tool", "1.0-r0"}, r{"wolfi", "tool", "1.0-r0"}, false},
+		"npm, early release":         {r{"npm", "a", "v15.0.0-canary.4"}, r{"npm", "a", "15.0.0-canary.4"}, true},
+		"maven":                      {r{"maven", "org.example:a", "1.0"}, r{"maven", "org.example:a", "1.0.0"}, false},
+		"snapshot elsewhere":         {r{"npm", "a", "1.0.0-SNAPSHOT"}, r{"npm", "a", "1.0.0-SNAPSHOT"}, true},
+		"swift commit":               {r{"swift", "example/tool", hash}, r{"swift", "example/tool", hash}, true},
 		"another registry":           {r{"npm", "black", "1.0.0"}, r{"pypi", "black", "1.0.0"}, false},
 		"another version":            {r{"npm", "a", "1.0.0"}, r{"npm", "a", "1.0.0-beta"}, false},
 		"a registry we do not know":  {r{"conda", "a", "1.0"}, r{"conda", "a", "1.0"}, true},
@@ -58,6 +62,10 @@ func TestRelease(t *testing.T) {
 		{"github-actions", "example/build", "v4"}, {"actions", "example/build", "v4.0.0"}, {"actions", "example/build", hash[:7]},
 		{"github", "example/build", "v1.0.0"},
 		{"docker", "example/tool", "1.0.0"}, {"oci", "tool", "latest"}, {"dockerhub", "example/tool", "3.20"}, {"container", "tool", "1"},
+		{"npm", "a", "4"}, {"npm", "a", "1.2"}, {"npm", "a", "v1"}, {"npm", "a", "next-14"}, {"npm", "a", "release-1.2"}, {"npm", "a", "1.0.0/2"},
+		{"cargo", "a", "1.2"}, {"go", "example.org/a", "v1"}, {"golang", "example.org/a", "release-1.2"},
+		{"maven", "org.example:a", "1.0-SNAPSHOT"}, {"maven", "org.example:a", "${lib2.version}"}, {"maven", "${group2}:a", "1.0"},
+		{"clojars", "org.example:a", "1.0.0-SNAPSHOT"}, {"swift", "example/tool", "1.0.0"}, {"carthage", "example/tool", "1.0.0"}, {"terraform", "example/tool/aws", "1.0.0"},
 		{"packagist", "example/tool", "dev-main"}, {"composer", "example/tool", "1.x-dev"}, {"composer", "example/tool", "2.1-dev"}, {"composer", "example/tool", "dev-fix-2"},
 	} {
 		if got := Release(c[0], c[1], c[2]); got != "" {
