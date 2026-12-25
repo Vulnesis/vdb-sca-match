@@ -1,6 +1,10 @@
 package version
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
 
 func TestAPackageURLAsBound(t *testing.T) {
 	for _, c := range []struct {
@@ -48,6 +52,42 @@ func TestWithinFromAWildcardSegment(t *testing.T) {
 	} {
 		if in, ok := Within(c.eco, "", c.version, c.lower, "20.0.0", ""); in != c.want || !ok {
 			t.Errorf("%s from %s: %s in range %v (known %v), want %v", c.eco, c.lower, c.version, in, ok, c.want)
+		}
+	}
+}
+
+func TestLineEnd(t *testing.T) {
+	raw, err := os.ReadFile("testdata/line_ends.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ End, Want string }
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	for _, c := range cases {
+		if got, read := LineEnd(c.End); got != c.Want || read != (c.End != c.Want) {
+			t.Errorf("%q: %q, %v, want %q", c.End, got, read, c.Want)
+		}
+	}
+}
+
+func TestWithinAnEndThatNamesAnUpdate(t *testing.T) {
+	for _, c := range []struct {
+		version, before, upTo string
+		in, ok                bool
+	}{
+		{"1.2.0", "", "1.2.0 Interim Fix 009", true, true},
+		{"1.2.1", "", "1.2.0 Interim Fix 009", false, true},
+		{"1.2.0", "1.2.0 Update 3", "", true, true},
+		{"1.2.1", "1.2.0 Update 3", "", false, true},
+		{"0.9.0", "", "1.2.0 Interim Fix 009", false, true},
+		{"1.2.0", "", "1.2.0", true, true},
+		{"1.2.1", "", "1.2.0", false, true},
+		{"5.0.0", "", "4.5.5 or later", false, false},
+	} {
+		if in, ok := Within("npm", "", c.version, "1.0.0", c.before, c.upTo); in != c.in || ok != c.ok {
+			t.Errorf("%+v: %v, %v", c, in, ok)
 		}
 	}
 }

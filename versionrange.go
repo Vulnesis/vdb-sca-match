@@ -21,6 +21,9 @@ type affectedFacts struct {
 	// hasBounded: a range with a real upper bound. It says the package WAS fixed, so it
 	// contradicts any claim that every version is affected.
 	hasBounded bool
+	// hasUnreadEnd: a range whose end names no version ("unspecified"). Nobody can say where it ends,
+	// so it is no evidence of a fix, and only a range with a real upper bound closes it.
+	hasUnreadEnd bool
 	// hasOpenRange: "introduced X, never fixed" (a concrete start, lessThan "*"). OSV
 	// writes the enumerated releases next to it as `versions`; they are the range
 	// spelled out, not a contradiction of it.
@@ -287,6 +290,8 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 				if row.lessThan != "" || row.lessThanOrEqual != "" {
 					f.endedCommits = append(f.endedCommits, commitStart(row, affectedID))
 				}
+			} else if endsUnread(row) {
+				f.hasUnreadEnd = true
 			} else if row.version != "" || row.lessThan != "" || row.lessThanOrEqual != "" {
 				f.hasSpecific = true
 				if row.lessThan != "" || row.lessThanOrEqual != "" {
@@ -558,6 +563,19 @@ func rowEndsAtCommit(r affRow, eco string) bool {
 	}
 	// A commit has no order in any ecosystem, so any registry's name will do here.
 	return ver.IsCommitHash("npm", r.lessThan+r.lessThanOrEqual)
+}
+
+// endsUnread reports a range whose end names no version: "unspecified", "4.5.5.2 or later", or a list.
+func endsUnread(r affRow) bool {
+	end := strings.TrimSpace(r.lessThan)
+	if end == "" {
+		end = strings.TrimSpace(r.lessThanOrEqual)
+	}
+	if end == "" {
+		return false
+	}
+	end, _ = ver.LineEnd(end)
+	return strings.ContainsAny(end, " \t\n") || !strings.ContainsAny(end, "0123456789")
 }
 
 // commitStart names where a range in commits starts. A commit belongs to one repository, but every

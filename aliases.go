@@ -142,7 +142,7 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 			seen[cveID] = m
 			continue
 		}
-		if neverFixed {
+		if neverFixed || m.isCoarse && facts[cveID].hasUnreadEnd && !groupBounded[groupKey(cveID)] {
 			continue
 		}
 		// Wildcard/coarse-only evidence in a group that has specifics → false

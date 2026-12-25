@@ -1052,3 +1052,26 @@ func TestAFixInCommitsKeepsOtherEvidence(t *testing.T) {
 		}
 	}
 }
+
+// An end that nobody can read leaves the range open. Only a readable end of the same vulnerability closes
+// it, and that of a withdrawn record does not count (the query leaves it out).
+func TestAnUnreadEndStaysOpen(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, want string
+		rows                [][]any
+	}{
+		{"alone", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified")}},
+		{"or later", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0 or later")}},
+		{"beside a readable end", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("GHSA-1", "p2", "affected", "1.0.0", "2.20.0")}},
+		{"beside another end nobody can read", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("GHSA-1", "p2", "affected", "1.0.0", "n/a")}},
+		{"beside a listed version", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("CVE-1", "p", "affected", "1.5.0", nil)}},
+		{"an update of an older version", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "0", "2.0 Update 13")}},
+		{"an update of this version", "2.0", "version-range:lessThan", [][]any{vr("CVE-1", "p", "affected", "0", "2.0 Update 13")}},
+		{"a commit beside a version", "4.2.0", "", [][]any{vr("CVE-1", "p", "affected", "0", "c45d7c49ea75133e52ab22a8e9e13173938e36ff"), vr("CVE-1", "p2", "affected", "2.0.0", "2.0.7")}},
+	} {
+		q := &fakeQuerier{versionRange: tc.rows, alias: [][]any{{"CVE-1", "GHSA-1"}}}
+		if got := cveSet(MatchDependencyMust(t, q, Dependency{Name: "x", Version: tc.version, Ecosystem: "pypi"}))["CVE-1"].Method; got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

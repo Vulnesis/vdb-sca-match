@@ -32,6 +32,10 @@ func Within(ecosystem, versionType, version, lowerBound, lessThan, lessThanOrEqu
 		return false, false
 	}
 	lowerBound, lessThan, lessThanOrEqual = startOf(boundVersion(lowerBound)), boundVersion(lessThan), boundVersion(lessThanOrEqual)
+	lessThan, _ = LineEnd(lessThan)
+	if line, ok := LineEnd(lessThanOrEqual); ok && lessThan == "" {
+		lessThan, lessThanOrEqual = line, ""
+	}
 
 	scheme := pickScheme(versionType, ecosystem)
 

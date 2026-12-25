@@ -1,0 +1,21 @@
+[
+  {"end": "3.1 Update 13", "want": "3.2"},
+  {"end": "8.0 U2b", "want": "8.1"},
+  {"end": "7.4.4 build 9403", "want": "7.4.5"},
+  {"end": "2.1.3.0 (2021/12/06)", "want": "2.1.3.1"},
+  {"end": "5.1.5.3.6 ( 2021/10/26 )", "want": "5.1.5.3.7"},
+  {"end": "511.5 TCU4 HF3", "want": "511.6"},
+  {"end": "v11.3.1.2 Interim Fix 002", "want": "11.3.1.3"},
+  {"end": "2020 U10", "want": "2021"},
+  {"end": "1.9 sp1", "want": "1.10"},
+  {"end": "4.5.5.2 or later", "want": "4.5.5.2 or later"},
+  {"end": "4.1.5 and 4.6", "want": "4.1.5 and 4.6"},
+  {"end": "7.4.4 build 9403,7.4.5 build 9420", "want": "7.4.4 build 9403,7.4.5 build 9420"},
+  {"end": "1.6.6 Build 260917 Rel.81089n", "want": "1.6.6 Build 260917 Rel.81089n"},
+  {"end": "1.2.3", "want": "1.2.3"},
+  {"end": "1.0.0-build.5", "want": "1.0.0-build.5"},
+  {"end": "", "want": ""},
+  {"end": "*", "want": "*"},
+  {"end": "unspecified", "want": "unspecified"},
+  {"end": "Update 13", "want": "Update 13"}
+]

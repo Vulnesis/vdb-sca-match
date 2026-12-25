@@ -1,7 +1,9 @@
 package version
 
 import (
+	"math/big"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -25,6 +27,27 @@ func boundVersion(bound string) string {
 	}
 
 	return b[at+1:]
+}
+
+// updateOf is a version with an update, a patch, a build or a date behind it.
+var updateOf = regexp.MustCompile(`(?i)^v?((?:\d{1,18}\.)*)(\d{1,18})\s+(?:(?:update|patch|hotfix|build|sp|service pack|cu|fp|hf|tcu|interim fix|u)\s?\d+[a-z]?(?:\s(?:hf|patch|hotfix|build)\s?\d+)?|\(\s?\d{4}/\d{1,2}/\d{1,2}\s?\))$`)
+
+// LineEnd reads the end of a range that names an update of a version ("3.1 Update 13", "8.0 U2b",
+// "7.4.4 build 9403", "2.1.3.0 (2021/12/06)") as the version line behind it: "3.2", "8.1",
+// "7.4.5". That version is outside the range, also when the range includes its end: "up to and
+// including 24.0.0 Interim Fix 009" is "below 24.0.1". Everything else, such as "4.5.5.2 or
+// later" and lists of versions, is returned as it is, with false.
+//
+// safe_harbour_line_end in the database reads the same ends. Both are tested with the cases of
+// testdata/line_ends.json, so change them together.
+func LineEnd(end string) (string, bool) {
+	m := updateOf.FindStringSubmatch(strings.TrimSpace(end))
+	if m == nil {
+		return end, false
+	}
+	last, _ := new(big.Int).SetString(m[2], 10)
+
+	return m[1] + last.Add(last, big.NewInt(1)).String(), true
 }
 
 // startOf is the first version of a lower bound with a wildcard segment: a range from
