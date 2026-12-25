@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"regexp"
+	"strconv"
 	"strings"
 
 	ver "github.com/Vulnesis/vdb-sca-match/version"
@@ -72,12 +74,11 @@ type cveData struct {
 	productOrder []string
 }
 
-// versionRangeCVELimit bounds the candidate CVE set per package. It is high
-// enough that real packages (django carries a few hundred CVE/GHSA/PYSEC rows)
-// are never truncated; the ordering below (most-recently-published first) means
-// that if a pathological package ever exceeds it, the CVEs kept are the recent
-// ones relevant to current versions rather than ancient advisories.
-const versionRangeCVELimit = 2000
+// versionRangeCVELimit bounds the vulnerabilities that are checked for one package, the most recently
+// published first. The packages of a language registry stay far below it. Those of a distribution do
+// not: Debian 12 has about 15,000 for linux and 5,700 for chromium. The older ones are not checked, and
+// Dependency.Unchecked says how many. It is a variable for the tests.
+var versionRangeCVELimit = 2000
 
 // matchVersionRange queries CVEAffected + CVEAffectedVersion for candidates keyed
 // by package name and ecosystem, then decides affected status per CVE using the
@@ -196,16 +197,9 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	// because the outer query re-selects all rows for the surviving cveIds.
 	rows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT a."cveId", a.uuid, a.source, v.status, v."versionType",
-		       v.version, v."lessThan", v."lessThanOrEqual", v."isValidVersion", v.changes, COALESCE(a."vendor", '')
-		FROM "CVEAffected" a
-		JOIN "CVEMetadata" cm ON cm."cveId" = a."cveId" AND cm.source = a.source
-		JOIN "CVEAffectedVersion" v ON v."affectedId" = a.uuid
-		WHERE %s
-		  AND (%s)
-		  AND UPPER(COALESCE(cm.state, 'PUBLISHED')) NOT IN ('REJECTED', 'WITHDRAWN')
-		  AND %s
-		  AND a."cveId" IN (
-		    SELECT ai."cveId" FROM "CVEAffected" ai
+		       v.version, v."lessThan", v."lessThanOrEqual", v."isValidVersion", v.changes, COALESCE(a."vendor", ''), c.total::text
+		FROM (
+		    SELECT ai."cveId", COUNT(*) OVER () AS total FROM "CVEAffected" ai
 		    JOIN "CVEMetadata" cmi ON cmi."cveId" = ai."cveId" AND cmi.source = ai.source
 		    WHERE %s
 		      AND (%s)
@@ -214,10 +208,17 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		    GROUP BY ai."cveId"
 		    ORDER BY MAX(cmi."datePublished") DESC NULLS LAST
 		    LIMIT %d
-		  )
+		) c
+		JOIN "CVEAffected" a ON a."cveId" = c."cveId"
+		JOIN "CVEMetadata" cm ON cm."cveId" = a."cveId" AND cm.source = a.source
+		JOIN "CVEAffectedVersion" v ON v."affectedId" = a.uuid
+		WHERE %s
+		  AND (%s)
+		  AND UPPER(COALESCE(cm.state, 'PUBLISHED')) NOT IN ('REJECTED', 'WITHDRAWN')
+		  AND %s
 		ORDER BY a."cveId", a.uuid`,
-		nameA, outerEco, notWithdrawnSQL(`a."cveId"`),
-		nameAI, innerEco, notWithdrawnSQL(`ai."cveId"`), versionRangeCVELimit),
+		nameAI, innerEco, notWithdrawnSQL(`ai."cveId"`), versionRangeCVELimit,
+		nameA, outerEco, notWithdrawnSQL(`a."cveId"`)),
 		args...,
 	)
 	if err != nil {
@@ -229,12 +230,13 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	var cveOrder []string
 	facts := map[string]affectedFacts{}
 
+	total := ""
 	for rows.Next() {
 		var cveID, affectedID, source, status, vendor string
 		var versionType, versionValue, lessThan, lessThanOrEqual, changesRaw *string
 		var isValidVersion *bool
 		if err := rows.Scan(&cveID, &affectedID, &source, &status, &versionType,
-			&versionValue, &lessThan, &lessThanOrEqual, &isValidVersion, &changesRaw, &vendor); err != nil {
+			&versionValue, &lessThan, &lessThanOrEqual, &isValidVersion, &changesRaw, &vendor, &total); err != nil {
 			continue
 		}
 		// Skip rows the normaliser marked invalid (before recording any fact).
@@ -316,6 +318,13 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	// no vulnerabilities.
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
+	}
+	if n, _ := strconv.Atoi(total); n > versionRangeCVELimit {
+		left := n - versionRangeCVELimit
+		log.Printf("[match] %s %s: %d of %d vulnerabilities were not checked (limit %d)", dep.Ecosystem, dep.Key, left, n, versionRangeCVELimit)
+		if dep.Unchecked != nil {
+			*dep.Unchecked = max(*dep.Unchecked, left)
+		}
 	}
 
 	var matches []Match

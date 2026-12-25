@@ -22,5 +22,9 @@ type Dependency struct {
 	// names no release still applies.
 	Release string
 
+	// Unchecked, when not nil, receives how many vulnerabilities of the package were not checked because
+	// there are more than one lookup reads. Above 0, no match is no proof that the version is clean.
+	Unchecked *int
+
 	tag string // the reference of a GitHub Action as given, when Version is not it
 }

@@ -140,7 +140,8 @@ The query above is the original sketch. The implementation now:
   or any package path under it.
 - **Candidate cap** `versionRangeCVELimit = 2000` distinct CVEs, chosen most-recently-published
   first in an inner subquery; the outer query re-selects every row of the surviving CVEs so a
-  product's version rows are never truncated.
+  product's version rows are never truncated. Distribution packages such as linux go over it: the
+  lookup logs how many were not checked and reports it in `Dependency.Unchecked`.
 - **Rejected / withdrawn** advisories are dropped: `CVEMetadata.state NOT IN ('REJECTED',
   'WITHDRAWN')` and `notWithdrawnSQL` (`withdrawn.go`).
 - **`isValidVersion = false`** rows are skipped before any fact is recorded (defensive; the main
