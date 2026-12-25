@@ -121,7 +121,11 @@ func compareWithScheme(scheme, a, b string) (int, bool) {
 	case "semver":
 		return compareSemver(a, b)
 	case "pep440":
-		return comparePEP440(a, b)
+		// "1.0-p9" is no Python version. The generic comparison orders it, as the database does.
+		if c, ok := comparePEP440(a, b); ok {
+			return c, true
+		}
+		return compareSegments(a, b)
 	case "maven":
 		return compareMaven(a, b)
 	}
@@ -164,12 +168,28 @@ var pseudoStamp = regexp.MustCompile(`^(.*\.)?([0-9]{14})(-[0-9a-f]{12})?$`)
 
 // compareSegments orders two versions that are not valid semver (a four-part gem
 // version like 1.6.7.1, a .rc suffix) by numeric segments. Only a version made of
-// dotted segments can be ordered this way; anything else is not comparable.
+// dotted segments can be ordered this way, and two that start with the same letters
+// ("S9" and "S10"); anything else is not comparable.
 func compareSegments(a, b string) (int, bool) {
-	if !segmentedVersion(a) || !segmentedVersion(b) {
+	a, b = normalizeSemver(strings.TrimSpace(a)), normalizeSemver(strings.TrimSpace(b))
+	la, ra := leadingLetters(a)
+	lb, rb := leadingLetters(b)
+	if !strings.EqualFold(la, lb) || !segmentedVersion(ra) || !segmentedVersion(rb) {
 		return 0, false
 	}
-	return compareGeneric(normalizeSemver(a), normalizeSemver(b))
+	return compareGeneric(a, b)
+}
+
+// leadingLetters splits the letters before the first number, and what separates them, from the rest.
+func leadingLetters(s string) (letters, rest string) {
+	i := 0
+	for i < len(s) && (s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z') {
+		i++
+	}
+	if i > 0 {
+		return s[:i], strings.TrimLeft(s[i:], "-_.")
+	}
+	return "", s
 }
 
 func segmentedVersion(v string) bool {

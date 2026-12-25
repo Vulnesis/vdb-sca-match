@@ -41,7 +41,15 @@ func IsRelease(ecosystem, v string) bool {
 	if startsWithDigit.MatchString(v) {
 		return true
 	}
-	_, ok := Compare(ecosystem, "", v, v)
+	// Compare orders "weblate-2.9" and "weblate-2.10". That does not make them releases.
+	ok := false
+	switch scheme := pickScheme("", ecosystem); scheme {
+	case "semver": // a version starts with a number
+	case "pep440":
+		_, ok = comparePEP440(v, v)
+	default:
+		_, ok = compareWithScheme(scheme, v, v)
+	}
 	return ok
 }
 

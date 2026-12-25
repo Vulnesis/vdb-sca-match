@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+
+	"github.com/Masterminds/semver/v3"
+	pep440 "github.com/aquasecurity/go-pep440-version"
 )
 
 func TestCompareSemver(t *testing.T) {
@@ -466,7 +469,60 @@ func TestGoPseudoVersionAgainstOneWithoutItsCommit(t *testing.T) {
 // The order of releases that carry letters. The table is shared with the database and the firewall, so
 // change them together.
 func TestTheOrderOfLetters(t *testing.T) {
-	raw, err := os.ReadFile("testdata/letter_order.json")
+	testOrderTable(t, "testdata/letter_order.json")
+}
+
+// Versions that the reader of their type refuses get the generic order. The hyphen makes a semver
+// pre-release, and semver itself compares that as text: "beta10" comes before "beta9".
+func TestTheOrderWithoutAReader(t *testing.T) {
+	testOrderTable(t, "testdata/fallback_order.json")
+	for _, v := range []string{"unspecified", "n/a", "1.0 or later", "*", "S9"} {
+		if c, ok := Compare("pypi", "", "1.0", v); ok {
+			t.Errorf("1.0 against %q: %d, want no answer", v, c)
+		}
+	}
+}
+
+// The table of the database, copied unchanged. "unread" says that the reader of the type gives no
+// answer and the generic order decides.
+func TestTheOrderOfTheDatabase(t *testing.T) {
+	raw, err := os.ReadFile("testdata/sql_letter_order.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Type, Left, Right string
+		Expected          any
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	readers := map[string]func(string) bool{
+		"pep440": func(v string) bool { _, err := pep440.Parse(v); return err == nil },
+		"semver": func(v string) bool { _, err := semver.NewVersion(v); return err == nil },
+	}
+	for _, c := range cases {
+		want, unread := 0, c.Expected == "unread"
+		if unread {
+			want, _ = compareGeneric(c.Left, c.Right)
+			if want != -1 {
+				t.Errorf("generic %q %q: %d", c.Left, c.Right, want)
+			}
+		} else {
+			want = int(c.Expected.(float64))
+		}
+		if read := readers[c.Type]; read != nil && (read(c.Left) && read(c.Right)) == unread {
+			t.Errorf("%s %q %q: read %v", c.Type, c.Left, c.Right, unread)
+		}
+		if got, ok := Compare("", c.Type, c.Left, c.Right); !ok || got != want {
+			t.Errorf("%s %q %q: %d, %v, want %d", c.Type, c.Left, c.Right, got, ok, want)
+		}
+	}
+}
+
+func testOrderTable(t *testing.T, path string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
