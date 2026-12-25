@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -204,7 +205,48 @@ func MatchOSPackage(ctx context.Context, q Querier, dep Dependency, distro, sour
 		}
 	}
 
-	return out, nil
+	return dropUpdateNotices(ctx, q, out)
+}
+
+// updateNotice matches the ids of bug fix and enhancement notices of the RHEL
+// family (RHBA-2024:1, RLEA-2024:2). Security advisories are RHSA, RLSA, ALSA.
+var updateNotice = regexp.MustCompile(`^(RH|RL|AL)(BA|EA)-`)
+
+// dropUpdateNotices leaves out the notices that name no CVE, as an alias or in
+// their text: they announce a new build, not a vulnerability.
+func dropUpdateNotices(ctx context.Context, q Querier, found []Match) ([]Match, error) {
+	var ids []string
+	for _, m := range found {
+		if updateNotice.MatchString(m.CveID) {
+			ids = append(ids, m.CveID)
+		}
+	}
+	if len(ids) == 0 {
+		return found, nil
+	}
+	rows, err := q.Query(ctx, `
+		SELECT "primaryCveId" FROM "CVEAlias" WHERE "primaryCveId" = ANY($1::text[]) AND "aliasCveId" LIKE 'CVE-%'
+		UNION SELECT "aliasCveId" FROM "CVEAlias" WHERE "aliasCveId" = ANY($1::text[]) AND "primaryCveId" LIKE 'CVE-%'
+		UNION SELECT "cveId" FROM "CVEDescription" WHERE "cveId" = ANY($1::text[]) AND value ~ 'CVE-[0-9]{4}-[0-9]{4}'`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("CVEs of update notices: %w", err)
+	}
+	defer rows.Close()
+	security := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		security[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(found, func(m Match) bool {
+		return updateNotice.MatchString(m.CveID) && !security[m.CveID]
+	}), nil
 }
 
 // releaseClause keeps a row that names release $n, or one that names no

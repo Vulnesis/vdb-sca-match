@@ -14,6 +14,7 @@ import (
 // upstream rows, and the question which upstream CVEs the distribution answers.
 type osQuerier struct {
 	distro, upstream [][]any
+	notices          []string // update notices that name a CVE
 	mentioned        []string
 	skipped          []string
 }
@@ -28,6 +29,12 @@ func (q *osQuerier) Query(_ context.Context, sql string, args ...any) (pgx.Rows,
 			if !slices.Contains(q.skipped, id) {
 				rows = append(rows, []any{id})
 			}
+		}
+		return &fakeRows{rows: rows}, nil
+	case strings.Contains(sql, "UNION SELECT \"aliasCveId\" FROM"):
+		var rows [][]any
+		for _, id := range q.notices {
+			rows = append(rows, []any{id})
 		}
 		return &fakeRows{rows: rows}, nil
 	case strings.Contains(sql, "CVEAffectedVersion") && strings.Contains(sql, native):
@@ -84,6 +91,24 @@ func TestMatchOSPackageNamesSkippedAdvisories(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].CveID != "CVE-2024-1" || !strings.Contains(got[0].Method, "upstream:distro-silent") {
 		t.Errorf("got %+v, want CVE-2024-1 as an upstream result", got)
+	}
+}
+
+func TestMatchOSPackageLeavesOutUpdateNotices(t *testing.T) {
+	q := &osQuerier{notices: []string{"RHBA-2024:2"}}
+	for _, id := range []string{"RLBA-2024:1", "ALEA-2024:1", "RHBA-2024:2", "RLSA-2024:3"} {
+		q.distro = append(q.distro, osRow(id, "Rocky Linux:9", "2.0-1.el9"))
+	}
+	got, err := MatchOSPackage(context.Background(), q, Dependency{Name: "x", Version: "1.0-1.el9", Release: "rocky linux:9"}, "rocky", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, m := range got {
+		ids[m.CveID] = true
+	}
+	if want := map[string]bool{"RHBA-2024:2": true, "RLSA-2024:3": true}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("got %v, want %v", ids, want)
 	}
 }
 
