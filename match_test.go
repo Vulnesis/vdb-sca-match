@@ -1062,7 +1062,7 @@ func TestAnUnreadEndStaysOpen(t *testing.T) {
 	}{
 		{"alone", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified")}},
 		{"or later", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0 or later")}},
-		{"a sign in the end", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "<2.0.0")}},
+		{"a sign in the end", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "<2.0.0")}},
 		{"a list without spaces", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0,2.1.0")}},
 		// Another record says all versions, and nothing says that there is a fix.
 		{"beside all versions", "2.31.0", "version-range:wildcard", [][]any{vr("CVE-1", "p", "affected", "*", nil), vr("GHSA-1", "p2", "affected", "1.0.0", "unspecified")}},
@@ -1105,6 +1105,12 @@ func TestAnUnreadEndOfAnotherBranch(t *testing.T) {
 		{"19.4.1", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "19.4", "19.4.2, 19.4.3"), vr("CVE-1", "p", "affected", "20.2", "20.2.3")}},
 		{"19.4.1", "", [][]any{vr("CVE-1", "p", "affected", "19.4", "19.4.2, 19.4.3"), vr("GHSA-1", "p2", "affected", "19.0", "19.4.1")}},
 		{"0.9.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "<2.0.0")}},
+		// The bounds carry their sign (CVE-2026-28034, CVE-2025-9821).
+		{"2.0.3", "", [][]any{vr("CVE-1", "p", "affected", "n/a", "<= 1.2")}},
+		{"1.2.0", "version-range:lessThanOrEqual", [][]any{vr("CVE-1", "p", "affected", "n/a", "<= 1.2.0")}},
+		{"4.3.9", "", [][]any{vr("CVE-1", "p", "affected", ">= 4.4.0", "< 4.4.17")}},
+		{"4.4.17", "", [][]any{vr("CVE-1", "p", "affected", ">= 4.4.0", "< 4.4.17")}},
+		{"4.4.16", "version-range:lessThan", [][]any{vr("CVE-1", "p", "affected", ">= 4.4.0", "< 4.4.17")}},
 		// A range written in two halves (CVE-2020-36288): the half without a start holds 8.13.2.
 		{"8.13.2", "version-range:lessThan", halves},
 		{"8.13.2", "version-range:wildcard", [][]any{vr("CVE-1", "p", "affected", "*", "8.13.4"), vr("CVE-1", "p", "affected", "8.6.0", "unspecified")}},

@@ -64,13 +64,33 @@ func TestLineEnd(t *testing.T) {
 	var cases []struct {
 		End, Want string
 		Unread    bool
+		Through   *bool // set when the end carries its sign: is the version in want inside?
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
 		t.Fatalf("%d cases, %v", len(cases), err)
 	}
 	for _, c := range cases {
-		if got, read := LineEnd(c.End); got != c.Want || read != (c.End != c.Want) {
-			t.Errorf("%q: %q, %v, want %q", c.End, got, read, c.Want)
+		if c.Through == nil {
+			if got, read := LineEnd(c.End); got != c.Want || read != (c.End != c.Want) {
+				t.Errorf("%q: %q, %v, want %q", c.End, got, read, c.Want)
+			}
+		}
+		for _, fields := range [][2]string{{c.End, ""}, {"", c.End}} {
+			_, before, upTo := Bounds("", fields[0], fields[1])
+			if c.Through == nil {
+				if before != fields[0] || upTo != fields[1] {
+					t.Errorf("%q changed: %q, %q", fields, before, upTo)
+				}
+				continue
+			}
+			if before != "" {
+				before, _ = LineEnd(before)
+			} else if line, read := LineEnd(upTo); read {
+				before, upTo = line, ""
+			}
+			if before+upTo != c.Want || (upTo != "") != *c.Through {
+				t.Errorf("%q: before %q, up to %q, want %q, inside %v", fields, before, upTo, c.Want, *c.Through)
+			}
 		}
 		if got := Unread(c.End); got != c.Unread {
 			t.Errorf("%q unread: %v, want %v", c.End, got, c.Unread)
@@ -96,7 +116,10 @@ func TestWithinAnEndThatNamesAnUpdate(t *testing.T) {
 		{"2.5.0", "pkg:pypi/x@2.0.0?a=b", "", false, true},
 		{"1.5.0", "1.x", "", true, true},
 		{"2.0.0", "", "1.x", false, true},
-		{"5.0.0", "<4", "", false, false},
+		{"5.0.0", "<4", "", false, true},
+		{"4", "", "<4", false, true},
+		{"4", "<=4", "", true, true},
+		{"5.0.0", "< 6.0.2, < 5.2.6", "", false, false},
 		{"5.0.0", "", "4.1,4.2", false, false},
 		{"0.9.0", "<4", "", false, true},
 	} {

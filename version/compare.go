@@ -31,6 +31,7 @@ func Within(ecosystem, versionType, version, lowerBound, lessThan, lessThanOrEqu
 	if version == "" {
 		return false, false
 	}
+	lowerBound, lessThan, lessThanOrEqual = Bounds(lowerBound, lessThan, lessThanOrEqual)
 	lowerBound, lessThan, lessThanOrEqual = startOf(boundVersion(lowerBound)), boundVersion(lessThan), boundVersion(lessThanOrEqual)
 	lessThan, _ = LineEnd(lessThan)
 	if line, ok := LineEnd(lessThanOrEqual); ok && lessThan == "" {

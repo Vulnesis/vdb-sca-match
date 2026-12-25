@@ -73,10 +73,39 @@ func line(end string) []string {
 	return anyOf.FindStringSubmatch(strings.TrimSpace(end))
 }
 
+var signedEnd = regexp.MustCompile(`(?i)^\s*(<=?)\s*(v?\d[^<>=,|]*?)\s*$`)
+var signedStart = regexp.MustCompile(`(?i)^\s*>=?\s*(v?\d[^<>=,|\s]*)\s*$`)
+
+// Bounds reads a range whose bounds carry their operator: ">= 4.4.0" up to "<= 4.4.11". The sign says
+// whether the end is inside, whichever of the two fields holds it: publishers write "< 18.5" where
+// the last affected version belongs. One sign with one version is read, and anything else is
+// returned as it is. A start with ">" keeps its own version inside.
+func Bounds(start, lessThan, lessThanOrEqual string) (string, string, string) {
+	end := lessThan
+	if end == "" {
+		end = lessThanOrEqual
+	}
+	if m := signedEnd.FindStringSubmatch(end); m != nil && !Unread(m[2]) {
+		if m[1] == "<" {
+			lessThan, lessThanOrEqual = m[2], ""
+		} else {
+			lessThan, lessThanOrEqual = "", m[2]
+		}
+	}
+	if m := signedStart.FindStringSubmatch(start); m != nil && end != "" {
+		start = m[1]
+	}
+
+	return start, lessThan, lessThanOrEqual
+}
+
 // Unread reports the end of a range that names no version, or more than one: "unspecified",
-// "4.5.5.2 or later", "7.4.4,7.4.5", and "<4.4.13", where nobody can say whether 4.4.13 is inside.
-// Compared as text it could come after every number.
+// "4.5.5.2 or later", "7.4.4,7.4.5" and "< 6.0.2, < 5.2.6". Compared as text it could come after
+// every number.
 func Unread(end string) bool {
+	if m := signedEnd.FindStringSubmatch(end); m != nil {
+		end = m[2]
+	}
 	end, _ = LineEnd(strings.TrimSpace(boundVersion(end)))
 	return end != "" && end != "*" && (IsSegmentWildcard(end) || strings.ContainsAny(end, " \t\n<>=,|") || !strings.ContainsAny(end, "0123456789"))
 }
