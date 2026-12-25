@@ -130,9 +130,7 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 		// The aggregator's bound does not retract the ecosystem's statement.
 		neverFixed := m.isWildcard && ecosystemAuthoritative(cveID) && facts[cveID].hasOpenRange
 		if groupCommitsOnly[groupKey(cveID)] && m.isWildcard && !m.isSpecific && !neverFixed {
-			m.Method = strings.Replace(m.Method, "version-range:wildcard", "version-range:unknown", 1)
-			m.VulnerableRange, m.isWildcard, m.isCoarse = "", false, true
-			seen[cveID] = m
+			seen[cveID] = undecided(m)
 			continue
 		}
 		if !groupHasSpecific[groupKey(cveID)] {
@@ -143,13 +141,26 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 			seen[cveID] = m
 			continue
 		}
-		if neverFixed || m.isCoarse && facts[cveID].hasUnreadEnd && !groupReadableEnd[groupKey(cveID)] {
+		if neverFixed {
+			continue
+		}
+		if facts[cveID].hasUnreadEnd && !groupReadableEnd[groupKey(cveID)] {
+			seen[cveID] = undecided(m)
 			continue
 		}
 		// Wildcard/coarse-only evidence in a group that has specifics → false
 		// positive. Discard.
 		delete(seen, cveID)
 	}
+}
+
+// undecided turns "all versions" into "unknown".
+func undecided(m Match) Match {
+	if m.isWildcard {
+		m.Method = strings.Replace(m.Method, "version-range:wildcard", "version-range:unknown", 1)
+		m.VulnerableRange, m.isWildcard, m.isCoarse = "", false, true
+	}
+	return m
 }
 
 // stripCoarseMethods removes coarse tokens from a comma-separated method list,
