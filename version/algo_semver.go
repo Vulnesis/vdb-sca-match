@@ -8,7 +8,7 @@ import (
 // semverOpts captures where the SemVer-shaped registries differ. The research
 // behind each choice is in schemes.json (ordering, buildMetadata, prerelease).
 type semverOpts struct {
-	// vPrefix: "optional" (npm, swift, helm), "required" (go), "forbidden" (cargo, hex, pub).
+	// vPrefix: "optional" (npm, swift, helm, go: stdlib is stored as 1.22.4), "required" (Go modules in recency), "forbidden" (cargo, hex, pub).
 	// Only a lowercase v is ever accepted.
 	vPrefix string
 	// minParts/maxParts bound the numeric core (3/3 strict; nuget 1/4; lenient 1/4).
@@ -65,7 +65,7 @@ type semverVer struct {
 var (
 	preIDRe   = regexp.MustCompile(`^[0-9A-Za-z~-]*$`)
 	digitsRe  = regexp.MustCompile(`^[0-9]+$`)
-	goPseudoR = regexp.MustCompile(`^v[0-9]+\.(0\.0-|[0-9]+\.[0-9]+-([^+]*\.)?0\.)[0-9]{14}-[A-Za-z0-9]+(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+	goPseudoR = regexp.MustCompile(`^v?[0-9]+\.(0\.0-|[0-9]+\.[0-9]+-([^+]*\.)?0\.)[0-9]{14}-[A-Za-z0-9]+(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
 )
 
 func (s semverAlgo) parse(v string) (semverVer, bool) {

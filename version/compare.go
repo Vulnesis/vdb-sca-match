@@ -1,6 +1,7 @@
 package version
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -30,6 +31,7 @@ func Within(ecosystem, versionType, version, lowerBound, lessThan, lessThanOrEqu
 	if version == "" {
 		return false, false
 	}
+	lowerBound, lessThan, lessThanOrEqual = startOf(boundVersion(lowerBound)), boundVersion(lessThan), boundVersion(lessThanOrEqual)
 
 	scheme := pickScheme(versionType, ecosystem)
 
@@ -98,6 +100,9 @@ func pickScheme(versionType, ecosystem string) string {
 }
 
 func compareWithScheme(scheme, a, b string) (int, bool) {
+	if c, ok, commit := compareCommits(a, b); commit {
+		return c, ok
+	}
 	switch scheme {
 	case "semver":
 		return compareSemver(a, b)
@@ -130,8 +135,18 @@ func compareSemver(a, b string) (int, bool) {
 	if err != nil {
 		return compareSegments(a, b)
 	}
+	if pa, pb := pseudoStamp.FindStringSubmatch(va.Prerelease()), pseudoStamp.FindStringSubmatch(vb.Prerelease()); pa != nil && pb != nil &&
+		(pa[3] == "") != (pb[3] == "") && pa[1] == pb[1] && va.Major() == vb.Major() && va.Minor() == vb.Minor() && va.Patch() == vb.Patch() {
+		return strings.Compare(pa[2], pb[2]), true
+	}
 	return va.Compare(vb), true
 }
+
+// pseudoStamp splits the pre-release of a Go pseudo-version: what comes before the time,
+// the time, and the commit. The Go vulnerability database gives some fixes without the
+// commit (0.0.0-20260617103935). By the rules of semver a number sorts before a text, so
+// every build with its commit came after such a fix, those from the year before too.
+var pseudoStamp = regexp.MustCompile(`^(.*\.)?([0-9]{14})(-[0-9a-f]{12})?$`)
 
 // compareSegments orders two versions that are not valid semver (a four-part gem
 // version like 1.6.7.1, a .rc suffix) by numeric segments. Only a version made of

@@ -26,7 +26,61 @@ func IsCommitHash(ecosystem, v string) bool {
 	return releaseSchemes[SchemeFor(ecosystem)] && looksLikeCommit(v)
 }
 
+// IsRelease reports whether a registry can have a release under the name v. In a registry that
+// publishes under version numbers a commit is none, and neither is a word such as "submission",
+// "weblate-2.9" or "all". What starts with a digit is one even when the scheme cannot order it:
+// PyPI has buildbot 0.8.6p1. Such a version is listed and never picked, see
+// CanPick. Elsewhere branches and tags are released, so it is true.
+func IsRelease(ecosystem, v string) bool {
+	if !releaseSchemes[SchemeFor(ecosystem)] {
+		return true
+	}
+	if IsCommitHash(ecosystem, v) {
+		return false
+	}
+	if startsWithDigit.MatchString(v) {
+		return true
+	}
+	_, ok := Compare(ecosystem, "", v, v)
+	return ok
+}
+
+// NumbersReleases reports whether the registry publishes under version numbers. Elsewhere, as in a
+// Linux distribution or for GitHub Actions, a hyphen or a word says nothing about a pre-release.
+func NumbersReleases(ecosystem string) bool { return releaseSchemes[SchemeFor(ecosystem)] }
+
+// CanPick reports whether v may be a pick or a recommendation. In a registry that publishes under
+// version numbers it must have an order: a version without one, such as a commit with a dot behind
+// it or "2023-01-25", is above or below nothing, so no range can say anything about it.
+func CanPick(ecosystem, v string) bool { return canPick(SchemeFor(ecosystem), v) }
+
+func canPick(scheme, v string) bool {
+	if !releaseSchemes[scheme] {
+		return true
+	}
+	if scheme == "go" && !threeNumbers.MatchString(strings.TrimSpace(v)) {
+		return false // "0" is where an advisory begins
+	}
+	if scheme == "maven" && mavenTrain.MatchString(strings.TrimSpace(v)) {
+		return true
+	}
+	_, ok := CompareScheme(scheme, v, v)
+
+	return ok && !looksLikeCommit(v)
+}
+
+var startsWithDigit = regexp.MustCompile(`^\s*[vV]?[0-9]`)
+
 func looksLikeCommit(v string) bool {
 	v = strings.TrimSpace(v)
 	return commitHashRe.MatchString(v) && strings.ContainsAny(v, "abcdefABCDEF")
+}
+
+// compareCommits answers when a or b is a full commit: it equals itself and has no order
+// against anything else: 74ea7cf7... is not version 74.
+func compareCommits(a, b string) (cmp int, ok, commit bool) {
+	if !looksLikeCommit(a) && !looksLikeCommit(b) {
+		return 0, false, false
+	}
+	return 0, strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b)), true
 }

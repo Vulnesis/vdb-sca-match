@@ -425,3 +425,27 @@ func TestGenericReadsALeadingV(t *testing.T) {
 		t.Errorf("a word that starts with v is no number: %d", c)
 	}
 }
+
+func TestGoPseudoVersionAgainstOneWithoutItsCommit(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want int
+	}{
+		{"v0.0.0-20250529193227-8c0322c04232", "0.0.0-20260617103935", -1},
+		{"0.0.0-20260617103935-d3c1cc64b1ae", "0.0.0-20260617103935", 0},
+		{"0.0.0-20260923161859-59f28a4bed06", "0.0.0-20260617103935", 1},
+		{"v1.80.0-v2.20.0.20240703114320-637f441a7d12", "1.80.0-v2.20.0.20251208091519", -1},
+		{"v1.80.0-v2.20.0.20260216092519-feab8e1fa371", "1.80.0-v2.20.0.20251208091519", 1},
+		// Both with their commit, another base, or a release: the rules of semver.
+		{"0.0.0-20250529193227-8c0322c04232", "0.0.0-20260617103935-d3c1cc64b1ae", -1},
+		{"0.0.1-0.20250529193227-8c0322c04232", "0.0.0-20260617103935", 1},
+		{"0.0.0", "0.0.0-20260617103935", 1},
+	} {
+		if got, ok := Compare("go", "", c.a, c.b); got != c.want || !ok {
+			t.Errorf("%s against %s: %d %v, want %d", c.a, c.b, got, ok, c.want)
+		}
+		if got, ok := Compare("go", "", c.b, c.a); got != -c.want || !ok {
+			t.Errorf("%s against %s: %d %v, want %d", c.b, c.a, got, ok, -c.want)
+		}
+	}
+}

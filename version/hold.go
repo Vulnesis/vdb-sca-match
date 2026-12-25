@@ -24,14 +24,20 @@ const (
 // The limit does not depend on the scanner: when that is behind or down, it still ends.
 const HoldFor = 24 * time.Hour
 
-// holdEcosystems are the registries where a new release is held until its scan is
-// complete: those where at least 90% of the new releases are scanned completely. In any
-// other, most releases would only wait out HoldFor. This is the one place to change it.
-var holdEcosystems = map[string]bool{
-	"npm":   true,
-	"pypi":  true,
-	"cargo": true, "crates.io": true,
-	"nuget": true,
+// holdEcosystems are the registries where a new release is held until its scan is complete. A
+// registry is listed once 90% of its releases are scanned within HoldFor of their publication.
+var holdEcosystems = map[string]bool{}
+
+// HoldReleasesOf holds the new releases of these registries instead, until restore is called. It
+// is for tests: it is not safe while picks are made.
+func HoldReleasesOf(ecosystems ...string) (restore func()) {
+	before := holdEcosystems
+	holdEcosystems = map[string]bool{}
+	for _, e := range ecosystems {
+		holdEcosystems[NormalizeEcosystem(e)] = true
+	}
+
+	return func() { holdEcosystems = before }
 }
 
 // HoldsNewReleases reports whether new releases of the ecosystem are held.

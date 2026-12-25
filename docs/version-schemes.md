@@ -437,7 +437,7 @@ Sources: <https://go.dev/ref/mod#versions> <https://go.dev/ref/mod#pseudo-versio
 
 **Conventions with no SemVer equivalent**
 
-- Mandatory lowercase v prefix; x/mod/semver also accepts v1 and v1.2 shorthands.
+- Mandatory lowercase v prefix; x/mod/semver also accepts v1 and v1.2 shorthands. Read here without it too: stdlib and toolchain are stored as 1.22.4.
 - Module path must end /vN for N>=2.
 - Minimal version selection: highest of required minimums, never newest.
 

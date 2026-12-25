@@ -2,6 +2,7 @@ package match
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -82,6 +83,7 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 	groupBounded := map[string]bool{}
 	groupAnySpecific := map[string]bool{}
 	groupOpenRange := map[string]bool{}
+	group := map[string]affectedFacts{}
 	for cveID, f := range facts {
 		g := groupKey(cveID)
 		if f.hasBounded {
@@ -93,6 +95,27 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 		if f.hasOpenRange {
 			groupOpenRange[g] = true
 		}
+		sum := group[g]
+		sum.openVersion = sum.openVersion || f.openVersion
+		sum.bareWildcard = sum.bareWildcard || f.bareWildcard
+		sum.openCommits = append(sum.openCommits, f.openCommits...)
+		sum.endedCommits = append(sum.endedCommits, f.endedCommits...)
+		group[g] = sum
+	}
+	// OSS-Fuzz writes "from commit A, never fixed" beside "from A to the fix B", with the affected
+	// releases listed (OSV-2021-955, ujson). The range with the fix takes the "never fixed" back, and a "*"
+	// without a start. Another repository's range starts at another commit and takes no "never fixed" back.
+	// With no release named anywhere, the installed one cannot be placed: the match stays, as unknown.
+	groupCommitsOnly := map[string]bool{}
+	for g, sum := range group {
+		fixed := len(sum.endedCommits) > 0 && !sum.openVersion && (sum.bareWildcard || len(sum.openCommits) > 0)
+		for _, start := range sum.openCommits {
+			fixed = fixed && slices.Contains(sum.endedCommits, start)
+		}
+		if fixed {
+			groupCommitsOnly[g] = !groupAnySpecific[g]
+			groupBounded[g] = true
+		}
 	}
 	groupHasSpecific := map[string]bool{}
 	for g := range groupAnySpecific {
@@ -100,6 +123,17 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 	}
 
 	for cveID, m := range seen {
+		// An ecosystem's own advisory database is the authority on whether a fix exists
+		// for it: RustSec writes "introduced 0, no patched version" for rsa's Marvin
+		// attack, while GitHub and cve.org record only the "<= 0.9.6" seen at report time.
+		// The aggregator's bound does not retract the ecosystem's statement.
+		neverFixed := m.isWildcard && ecosystemAuthoritative(cveID) && facts[cveID].hasOpenRange
+		if groupCommitsOnly[groupKey(cveID)] && m.isWildcard && !m.isSpecific && !neverFixed {
+			m.Method = strings.Replace(m.Method, "version-range:wildcard", "version-range:unknown", 1)
+			m.VulnerableRange, m.isWildcard, m.isCoarse = "", false, true
+			seen[cveID] = m
+			continue
+		}
 		if !groupHasSpecific[groupKey(cveID)] {
 			continue // Rule 2 — nothing specific in this group; keep as-is
 		}
@@ -108,11 +142,7 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 			seen[cveID] = m
 			continue
 		}
-		// An ecosystem's own advisory database is the authority on whether a fix exists
-		// for it: RustSec writes "introduced 0, no patched version" for rsa's Marvin
-		// attack, while GitHub and cve.org record only the "<= 0.9.6" seen at report time.
-		// The aggregator's bound does not retract the ecosystem's statement.
-		if m.isWildcard && ecosystemAuthoritative(cveID) && facts[cveID].hasOpenRange {
+		if neverFixed {
 			continue
 		}
 		// Wildcard/coarse-only evidence in a group that has specifics → false

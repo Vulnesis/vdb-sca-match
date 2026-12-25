@@ -1,0 +1,53 @@
+package version
+
+import "testing"
+
+func TestAPackageURLAsBound(t *testing.T) {
+	for _, c := range []struct {
+		version, lower, before, upTo string
+		in, ok                       bool
+	}{
+		{"4.2.14", "4.2", "pkg:pypi/django@4.2.15", "", true, true},
+		{"4.2.15", "4.2", "pkg:pypi/django@4.2.15", "", false, true},
+		{"4.2.15", "4.2", "", "pkg:pypi/django@4.2.15?x=1#y", true, true},
+		{"4.1.0", "pkg:pypi/django@4.2", "4.2.15", "", false, true},
+		{"4.2.14", "4.2", "pkg:pypi/django", "", false, false},
+	} {
+		if in, ok := Within("pypi", "", c.version, c.lower, c.before, c.upTo); in != c.in || ok != c.ok {
+			t.Errorf("%+v: %v, %v", c, in, ok)
+		}
+	}
+	for in, want := range map[string]string{
+		"pkg:npm/%40a/b@1.0.0": "1.0.0", "pkg:npm/@a/b@1.0.0": "1.0.0", "pkg:npm/@a/b": "pkg:npm/@a/b", "pkg:pypi/x@": "pkg:pypi/x@",
+		"pkg:pypi/x@1.0%2Blocal": "1.0+local", "1.0.0": "1.0.0", "": "",
+	} {
+		if got := boundVersion(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestWithinFromAWildcardSegment(t *testing.T) {
+	for _, c := range []struct {
+		eco, lower, version string
+		want                bool
+	}{
+		{"npm", "1.2.x", "1.1.9", false},
+		{"npm", "1.2.x", "1.2.0", true},
+		{"npm", "1.2.x", "1.2.7", true},
+		{"npm", "1.2.*", "1.1.9", false},
+		{"npm", "1.2.*", "1.2.7", true},
+		{"npm", "v1.x", "0.9.0", false},
+		{"npm", "v1.x", "1.0.0", true},
+		{"npm", "x.1", "0.1.0", true},
+		{"pypi", "1.2.*", "1.1.9", false},
+		{"pypi", "1.2.*", "1.2.7", true},
+		{"maven", "1.2.x", "1.2.7", true},
+		{"", "14.1.x", "14.1.4", true},
+		{"", "14.1.x", "13.1.5", false},
+	} {
+		if in, ok := Within(c.eco, "", c.version, c.lower, "20.0.0", ""); in != c.want || !ok {
+			t.Errorf("%s from %s: %s in range %v (known %v), want %v", c.eco, c.lower, c.version, in, ok, c.want)
+		}
+	}
+}

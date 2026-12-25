@@ -244,7 +244,7 @@ func runsMalware(scheme, running string, candidates []Candidate) bool {
 }
 
 // analyse merges the duplicates and drops the malware, whatever row of the version says so ("v1.2.0", "1.2.0").
-// Commit hashes are no releases (IsCommitHash); only a running one stays.
+// What has no order, such as a commit hash, cannot be picked (CanPick); only a running one stays.
 func analyse(scheme, running string, candidates []Candidate) []entry {
 	malware := map[string]bool{}
 	for _, c := range candidates {
@@ -256,7 +256,7 @@ func analyse(scheme, running string, candidates []Candidate) []entry {
 	var out []entry
 	for _, c := range candidates {
 		v := strings.TrimSpace(c.Version)
-		if v == "" || malware[strings.TrimPrefix(v, "v")] || (releaseSchemes[scheme] && looksLikeCommit(v) && v != running) {
+		if v == "" || malware[strings.TrimPrefix(v, "v")] || (v != running && (!canPick(scheme, v) || IsPlaceholder(v, c.PublishedAtMs != nil))) {
 			continue
 		}
 		if i, seen := byVersion[v]; seen {

@@ -10,5 +10,11 @@
     "kind": "stability",
     "key": "20240115.1",
     "reason": "contradicts the ordering vector 20231201 < 20240101 < 20240101.1, which needs the same shape to be orderable; the 65535 field limit is a Chrome manifest rule (see browser-extension), not a CalVer rule"
+  },
+  {
+    "scheme": "go",
+    "kind": "stability",
+    "key": "1.0.0",
+    "reason": "x/mod refuses a version without v, but advisories and the inventory store stdlib and toolchain as 1.22.4"
   }
 ]
