@@ -104,7 +104,7 @@ func MatchDependency(ctx context.Context, q Querier, dep Dependency) ([]Match, e
 			log.Printf("[match] alias-group error for %s: %v", dep.Key, err)
 			groupOf = nil
 		}
-		applyWildcardSuppression(seen, facts, groupOf)
+		applyWildcardSuppression(seen, facts, groupOf, dep.Ecosystem)
 		applyFinerBranchRanges(seen, facts, groupOf, dep.Version, dep.Ecosystem)
 	}
 

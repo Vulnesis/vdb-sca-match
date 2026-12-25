@@ -43,6 +43,7 @@ func Within(ecosystem, versionType, version, lowerBound, lessThan, lessThanOrEqu
 	lowerUnparsed := false
 	if lowerBound != "" {
 		cmp, parsed := compareWithScheme(scheme, version, lowerBound)
+		parsed = parsed && !NamesNoStart(lowerBound)
 		if parsed && cmp < 0 {
 			return false, true
 		}
@@ -51,7 +52,11 @@ func Within(ecosystem, versionType, version, lowerBound, lessThan, lessThanOrEqu
 		lowerUnparsed = !parsed
 	}
 
-	if end := lessThan + lessThanOrEqual; Unread(end) {
+	end := lessThan
+	if end == "" {
+		end = lessThanOrEqual
+	}
+	if Unread(end) {
 		return false, false
 	}
 

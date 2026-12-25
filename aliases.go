@@ -1,9 +1,12 @@
 package match
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
+
+	ver "github.com/Vulnesis/vdb-sca-match/version"
 )
 
 // coarseMethodTokens are method labels whose evidence carries no usable version
@@ -60,7 +63,7 @@ func resolveAliasGroups(ctx context.Context, q Querier, cveIds []string) (map[st
 // the group). Matches that have specific evidence of their own are kept, with
 // their coarse method tokens stripped. Groups with no specific evidence anywhere
 // are left untouched (Rule 2 — a genuine all-versions "*" stays valid).
-func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFacts, groupOf map[string]string) {
+func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFacts, groupOf map[string]string, eco string) {
 	groupKey := func(id string) string {
 		if groupOf != nil {
 			if g, ok := groupOf[id]; ok {
@@ -83,12 +86,13 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 	groupBounded := map[string]bool{}
 	groupAnySpecific := map[string]bool{}
 	groupOpenRange := map[string]bool{}
-	groupReadableEnd := map[string]bool{} // an end that names a version; a commit places no version
+	groupRanges := map[string][]factRange{} // with an end that names a version; a commit places no version
 	group := map[string]affectedFacts{}
 	for cveID, f := range facts {
 		g := groupKey(cveID)
 		if f.hasBounded {
-			groupBounded[g], groupReadableEnd[g] = true, true
+			groupBounded[g] = true
+			groupRanges[g] = append(groupRanges[g], f.ranges...)
 		}
 		if f.hasSpecific {
 			groupAnySpecific[g] = true
@@ -144,7 +148,7 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 		if neverFixed {
 			continue
 		}
-		if facts[cveID].hasUnreadEnd && !groupReadableEnd[groupKey(cveID)] {
+		if staysOpen(facts[cveID].unreadEnds, groupRanges[groupKey(cveID)], eco) {
 			seen[cveID] = undecided(m)
 			continue
 		}
@@ -152,6 +156,25 @@ func applyWildcardSuppression(seen map[string]Match, facts map[string]affectedFa
 		// positive. Discard.
 		delete(seen, cveID)
 	}
+}
+
+// staysOpen reports a range with an unread end that no readable end of the same vulnerability closes.
+// "Fixed in 8.13.15" is another branch than "from 8.14.0", and so is "from 20.2 before 20.2R3": a
+// range closes the one whose start it holds.
+func staysOpen(starts []string, ranges []factRange, eco string) bool {
+	return slices.ContainsFunc(starts, func(start string) bool {
+		return !slices.ContainsFunc(ranges, func(r factRange) bool {
+			if ver.NamesNoStart(start) || isZeroVer(start) {
+				return true
+			}
+			lower := r.lower
+			if ver.NamesNoStart(lower) || isZeroVer(lower) {
+				lower = ""
+			}
+			holds, ok := ver.Within(eco, r.vt, start, lower, cmp.Or(r.lt, r.lte), "")
+			return holds && ok
+		})
+	})
 }
 
 // undecided turns "all versions" into "unknown".

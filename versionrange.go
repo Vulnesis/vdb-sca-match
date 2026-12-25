@@ -1,6 +1,7 @@
 package match
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,9 +22,10 @@ type affectedFacts struct {
 	// hasBounded: a range with a real upper bound. It says the package WAS fixed, so it
 	// contradicts any claim that every version is affected.
 	hasBounded bool
-	// hasUnreadEnd: a range whose end names no version ("unspecified"). Nobody can say where it ends,
-	// so it is no evidence of a fix, and only a range with a real upper bound closes it.
-	hasUnreadEnd bool
+	// unreadEnds are the starts of the ranges whose end names no version ("unspecified"), except those
+	// that start after the installed version. Nobody can say where they end, so they are no evidence of
+	// a fix, and only a range with a real upper bound that holds their start closes them.
+	unreadEnds []string
 	// hasOpenRange: "introduced X, never fixed" (a concrete start, lessThan "*"). OSV
 	// writes the enumerated releases next to it as `versions`; they are the range
 	// spelled out, not a contradiction of it.
@@ -291,7 +293,9 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 					f.endedCommits = append(f.endedCommits, commitStart(row, affectedID))
 				}
 			} else if endsUnread(row) {
-				f.hasUnreadEnd = true
+				if !beginsAfter(row, installedFor(dep.Ecosystem, dep.Version, row), dep.Ecosystem) {
+					f.unreadEnds = append(f.unreadEnds, row.version)
+				}
 			} else if row.version != "" || row.lessThan != "" || row.lessThanOrEqual != "" {
 				f.hasSpecific = true
 				if row.lessThan != "" || row.lessThanOrEqual != "" {
@@ -413,7 +417,12 @@ func namesAVersion(r affRow, installed, eco string) bool {
 // startsAfter reports whether r is a range without an end that is known to start after
 // the installed version. A start that cannot be compared, a commit among them, is not.
 func startsAfter(r affRow, installed, eco string) bool {
-	if !rowIsOpenRange(r) || isZeroVer(r.version) || isCommitLike(r.version) || strings.EqualFold(r.versionType, "git") {
+	return rowIsOpenRange(r) && beginsAfter(r, installed, eco)
+}
+
+// beginsAfter is startsAfter for a range with any end.
+func beginsAfter(r affRow, installed, eco string) bool {
+	if ver.NamesNoStart(r.version) || isZeroVer(r.version) || isCommitLike(r.version) || strings.EqualFold(r.versionType, "git") {
 		return false
 	}
 	in, ok := ver.Within(eco, r.versionType, installed, r.version, "", "")
@@ -490,14 +499,23 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 		if isZeroVer(lower) {
 			lower = ""
 		}
-		inRange, readable := ver.Within(eco, r.versionType, installed, lower, r.lessThan, r.lessThanOrEqual)
+		lt, lte := r.lessThan, r.lessThanOrEqual
+		if line, ok := ver.LineStart(cmp.Or(lt, lte)); ok && r.status == "unaffected" && (lt != "" || !ver.IsSegmentWildcard(lte)) {
+			lt, lte = line, "" // "unaffected before 8.x" says nothing about 8.5
+		}
+		inRange, readable := ver.Within(eco, r.versionType, installed, lower, lt, lte)
 		if !inRange {
-			unreadable = unreadable || !readable && r.status == "affected"
+			if r.status == "affected" {
+				unreadable = unreadable || !readable
+				// The end is not read, so the only certain answer is that the range starts later.
+				beforeStart = beforeStart || endsUnread(r) && beginsAfter(r, installed, eco)
+			}
 			continue
 		}
 		switch effectiveRowStatus(installed, eco, r) {
 		case "unaffected":
-			haveRangeUnaff = true
+			// Without a start nobody knows what the row clears.
+			haveRangeUnaff = haveRangeUnaff || lower == "" || !ver.NamesNoStart(lower)
 		case "affected":
 			// Of several ranges that hold the installed version, the one that ends first
 			// names the fix of its own branch.

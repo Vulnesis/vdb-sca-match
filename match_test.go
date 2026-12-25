@@ -1081,6 +1081,48 @@ func TestAnUnreadEndStaysOpen(t *testing.T) {
 	}
 }
 
+// Fixed in 8.13.15 on one branch, and from 8.14.0 on to an end nobody can read (CVE-2021-43947).
+func TestAnUnreadEndOfAnotherBranch(t *testing.T) {
+	branches := [][]any{vr("CVE-1", "p", "affected", "", "8.13.15"), vr("CVE-1", "p", "affected", "8.14.0", "unspecified")}
+	halves := [][]any{
+		vr("CVE-1", "p", "affected", "unspecified", "8.5.12"), vr("CVE-1", "p", "affected", "8.6.0", "unspecified"),
+		vr("CVE-1", "p", "affected", "unspecified", "8.13.4"), vr("CVE-1", "p", "affected", "8.14.0", "unspecified"),
+		vr("CVE-1", "p", "affected", "unspecified", "8.15.1"),
+	}
+	apart := [][]any{vr("CVE-1", "p", "affected", "", "8.13.15"), vr("CVE-1", "p2", "affected", "8.14.0", "unspecified")}
+	for _, tc := range []struct {
+		version, want string
+		rows          [][]any
+	}{
+		{"8.13.2", "version-range:lessThan", branches},
+		{"8.13.20", "", branches},
+		{"8.13.20", "", apart},
+		{"8.14.2", "version-range:unknown", branches},
+		{"8.14.2", "version-range:unknown", apart},
+		{"8.14.2", "", append([][]any{vr("GHSA-1", "p3", "affected", "8.14.0", "8.14.1")}, branches...)},
+		{"8.14.2", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "8.14.0", "unspecified"), vr("GHSA-1", "p2", "affected", "", "no-version-8")}},
+		// The branch above has a readable end and the one of 19.4 has not (CVE-2022-22250).
+		{"19.4.1", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "19.4", "19.4.2, 19.4.3"), vr("CVE-1", "p", "affected", "20.2", "20.2.3")}},
+		{"19.4.1", "", [][]any{vr("CVE-1", "p", "affected", "19.4", "19.4.2, 19.4.3"), vr("GHSA-1", "p2", "affected", "19.0", "19.4.1")}},
+		{"0.9.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "<2.0.0")}},
+		// A range written in two halves (CVE-2020-36288): the half without a start holds 8.13.2.
+		{"8.13.2", "version-range:lessThan", halves},
+		{"8.13.2", "version-range:wildcard", [][]any{vr("CVE-1", "p", "affected", "*", "8.13.4"), vr("CVE-1", "p", "affected", "8.6.0", "unspecified")}},
+		{"8.16.0", "", halves},
+		{"8.13.2", "version-range:lessThan", append([][]any{vr("CVE-1", "p", "unaffected", "unspecified", "9.0")}, halves...)},
+		{"0.9.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0,2.1")}},
+		{"1.5.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0,2.1")}},
+		// Not affected before 8.x: 8.5 is not cleared, 7.9 is.
+		{"8.5.0", "version-range:lessThan", [][]any{vr("CVE-1", "p", "affected", "7.0.0", "9.0.0"), vr("CVE-1", "p", "unaffected", "7.0.0", "8.x")}},
+		{"7.9.0", "", [][]any{vr("CVE-1", "p", "affected", "7.0.0", "9.0.0"), vr("CVE-1", "p", "unaffected", "7.0.0", "8.x")}},
+	} {
+		q := &fakeQuerier{versionRange: tc.rows, alias: [][]any{{"CVE-1", "GHSA-1"}}}
+		if got := cveSet(MatchDependencyMust(t, q, Dependency{Name: "x", Version: tc.version, Ecosystem: "npm"}))["CVE-1"].Method; got != tc.want {
+			t.Errorf("%s in %v: %q, want %q", tc.version, tc.rows, got, tc.want)
+		}
+	}
+}
+
 // Only the end of a range is read as the line behind it. As a start and as a listed version, "14.*" is 14.
 func TestALineAsStartAndAsVersion(t *testing.T) {
 	for _, tc := range []struct {

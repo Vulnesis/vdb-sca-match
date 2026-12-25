@@ -31,5 +31,6 @@
   {"end": "<4.4.13", "want": "<4.4.13", "unread": true},
   {"end": "< 4.4.13", "want": "< 4.4.13", "unread": true},
   {"end": "<=8.0.21", "want": "<=8.0.21", "unread": true},
-  {"end": "24.11>=", "want": "24.11>=", "unread": true}
+  {"end": "24.11>=", "want": "24.11>=", "unread": true},
+  {"end": "pkg:pypi/x@2.0.0?a=b", "want": "pkg:pypi/x@2.0.0?a=b"}
 ]

@@ -45,10 +45,7 @@ var anyOf = regexp.MustCompile(`(?i)^v?((?:\d{1,18}\.)*)(\d{1,18})(?:\.[x*]+)+$`
 // safe_harbour_line_end in the database reads the same ends. Both are tested with the cases of
 // testdata/line_ends.json, so change them together.
 func LineEnd(end string) (string, bool) {
-	m := updateOf.FindStringSubmatch(strings.TrimSpace(end))
-	if m == nil {
-		m = anyOf.FindStringSubmatch(strings.TrimSpace(end))
-	}
+	m := line(end)
 	if m == nil {
 		return end, false
 	}
@@ -57,12 +54,37 @@ func LineEnd(end string) (string, bool) {
 	return m[1] + last.Add(last, big.NewInt(1)).String(), true
 }
 
+// LineStart reads the same ends as the version where their line starts: "3.1 Update 13" as "3.1" and
+// "8.x" as "8". Use it for a range that is not affected: LineEnd would clear too much.
+func LineStart(end string) (string, bool) {
+	m := line(end)
+	if m == nil {
+		return end, false
+	}
+
+	return m[1] + m[2], true
+}
+
+func line(end string) []string {
+	if m := updateOf.FindStringSubmatch(strings.TrimSpace(end)); m != nil {
+		return m
+	}
+
+	return anyOf.FindStringSubmatch(strings.TrimSpace(end))
+}
+
 // Unread reports the end of a range that names no version, or more than one: "unspecified",
 // "4.5.5.2 or later", "7.4.4,7.4.5", and "<4.4.13", where nobody can say whether 4.4.13 is inside.
 // Compared as text it could come after every number.
 func Unread(end string) bool {
-	end, _ = LineEnd(strings.TrimSpace(end))
+	end, _ = LineEnd(strings.TrimSpace(boundVersion(end)))
 	return end != "" && end != "*" && (IsSegmentWildcard(end) || strings.ContainsAny(end, " \t\n<>=,|") || !strings.ContainsAny(end, "0123456789"))
+}
+
+// NamesNoStart reports the start of a range that names no version: none at all, "*" or "unspecified".
+// Compared as text, "unspecified" came after every number, and "unspecified, before 8.13.4" held nothing.
+func NamesNoStart(start string) bool {
+	return !strings.ContainsAny(boundVersion(start), "0123456789")
 }
 
 // startOf is the first version of a lower bound with a wildcard segment: a range from
