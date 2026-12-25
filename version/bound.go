@@ -110,6 +110,56 @@ func Unread(end string) bool {
 	return end != "" && end != "*" && (IsSegmentWildcard(end) || strings.ContainsAny(end, " \t\n<>=,|*") || !strings.ContainsAny(end, "0123456789"))
 }
 
+// PastList reads an end that is a plain list of versions ("19.4R2-S8, 19.4R3-S10") for a version behind
+// every one of them: that version is outside, whichever branch each entry closes. It returns the range's
+// two ends with the highest entry in place of the list. For every other version, and for a list with an
+// entry that cannot be compared, it returns false, and the end stays unread.
+func PastList(ecosystem, versionType, version, lessThan, lessThanOrEqual string) (string, string, bool) {
+	list, through := lessThan, false
+	if list == "" {
+		list, through = lessThanOrEqual, true
+	}
+	if !strings.Contains(list, ",") {
+		return lessThan, lessThanOrEqual, false
+	}
+	scheme, highest, highestThrough := pickScheme(versionType, ecosystem), "", false
+	for entry := range strings.SplitSeq(list, ",") {
+		entry, inside := strings.TrimSpace(entry), through
+		if entry == "" {
+			continue
+		}
+		if m := signedEnd.FindStringSubmatch(entry); m != nil {
+			entry, inside = m[2], m[1] == "<="
+		}
+		if entry == "*" || Unread(entry) {
+			return lessThan, lessThanOrEqual, false
+		}
+		if line, ok := LineEnd(boundVersion(entry)); ok {
+			entry, inside = line, false
+		}
+		cmp, ok := compareWithScheme(scheme, version, boundVersion(entry))
+		if !ok || cmp < 0 || cmp == 0 && inside {
+			return lessThan, lessThanOrEqual, false
+		}
+		if highest != "" {
+			if cmp, ok = compareWithScheme(scheme, boundVersion(entry), boundVersion(highest)); !ok {
+				return lessThan, lessThanOrEqual, false
+			}
+		}
+		if highest == "" || cmp > 0 || cmp == 0 && inside {
+			highest, highestThrough = entry, inside
+		}
+	}
+	if highest == "" {
+		return lessThan, lessThanOrEqual, false
+	}
+	if highestThrough {
+		return "", highest, true
+	}
+
+	return highest, "", true
+}
+
 // NamesNoStart reports the start of a range that names no version: none at all, "*" or "unspecified".
 // Compared as text, "unspecified" came after every number, and "unspecified, before 8.13.4" held nothing.
 func NamesNoStart(start string) bool {

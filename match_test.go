@@ -1079,7 +1079,9 @@ func TestAnUnreadEndStaysOpen(t *testing.T) {
 		{"alone", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified")}},
 		{"or later", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0 or later")}},
 		{"a sign in the end", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "<2.0.0")}},
-		{"a list without spaces", "2.31.0", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0,2.1.0")}},
+		{"a list without spaces", "2.0.5", "version-range:unknown", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0,2.1.0")}},
+		{"behind a list", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0,2.1.0")}},
+		{"behind a list, beside all versions", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "2.0.0,2.1.0"), vr("CVE-1", "p", "affected", "*", nil)}},
 		// Another record says all versions, and nothing says that there is a fix.
 		{"beside all versions", "2.31.0", "version-range:wildcard", [][]any{vr("CVE-1", "p", "affected", "*", nil), vr("GHSA-1", "p2", "affected", "1.0.0", "unspecified")}},
 		{"beside a readable end", "2.31.0", "", [][]any{vr("CVE-1", "p", "affected", "1.0.0", "unspecified"), vr("GHSA-1", "p2", "affected", "1.0.0", "2.20.0")}},
@@ -1239,7 +1241,7 @@ func TestOnlyRecordsOfOneVulnerabilitySpeakForEachOther(t *testing.T) {
 			rows             [][]any
 		}{
 			{"19.5", "version-range:unknown", [][]any{
-				vr("CVE-1", "p", "affected", "19.4", "19.4R2-S8, 19.4R3-S10"), vr("CVE-1", "p", "affected", "*", nil), vr("GHSA-1", "p2", "affected", "19.1", "19.4.5"),
+				vr("CVE-1", "p", "affected", "19.4", "19.6R2-S8, 19.6R3-S10"), vr("CVE-1", "p", "affected", "*", nil), vr("GHSA-1", "p2", "affected", "19.1", "19.4.5"),
 			}},
 			{"21.1R2", "version-range:lessThan", [][]any{
 				vr("CVE-1", "p", "affected", "20.1", "23.4"), vr("GHSA-1", "p2", "affected", "20.1", "20.4"), vr("GHSA-1", "p2", "affected", "23.1", "23.4"),

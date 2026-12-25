@@ -268,6 +268,7 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 			changes:         parseChanges(changesRaw),
 		}
 		row.version, row.lessThan, row.lessThanOrEqual = ver.Bounds(row.version, row.lessThan, row.lessThanOrEqual)
+		row.lessThan, row.lessThanOrEqual, _ = ver.PastList(dep.Ecosystem, row.versionType, installedFor(dep.Ecosystem, dep.Version, row), row.lessThan, row.lessThanOrEqual)
 		if _, ok := cd.products[affectedID]; !ok {
 			cd.productOrder = append(cd.productOrder, affectedID)
 		}

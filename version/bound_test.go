@@ -128,6 +128,36 @@ func TestWithinAnUnreadEnd(t *testing.T) {
 	}
 }
 
+// A version behind every entry of a list is outside. Between two entries nobody can say.
+func TestWithinAListOfEnds(t *testing.T) {
+	for _, c := range []struct {
+		version, before, upTo string
+		known                 bool
+	}{
+		{"21.1R3", "19.4R2-S8, 19.4R3-S10", "", true},
+		{"19.4R3-S10", "19.4R2-S8, 19.4R3-S10", "", true},
+		{"19.4R3-S10", "", "19.4R2-S8, 19.4R3-S10", false},
+		{"19.4R3-S9", "19.4R2-S8, 19.4R3-S10", "", false},
+		{"3.0.0", "2.9.1, 3.0.1", "", false},
+		{"3.0.2", "3.0.1, 2.9.1", "", true},
+		{"2.5.0", "2.4.9-alpha3, 2.4.8-p3", "", true},
+		{"6.0.2", "< 6.0.2, < 5.2.6", "", true},
+		{"6.0.2", "<= 6.0.2, < 5.2.6", "", false},
+		{"6.0.3", "<= 6.0.2, < 5.2.6", "", true},
+		{"7.4.5", "7.4.4 build 9403,7.4.5 build 9420", "", false},
+		{"7.4.6", "7.4.4 build 9403,7.4.5 build 9420", "", true},
+		{"9.0.0", "2.0, 3.x", "", true},
+		{"9.0.0", "2.0, unspecified", "", false},
+		{"9.0.0", "2.0, 3.0 or later", "", false},
+		{"9.0.0", "2.0, *", "", false},
+		{"9.0.0", ",", "", false},
+	} {
+		if in, known := Within("", "custom", c.version, "1.0", c.before, c.upTo); in || known != c.known {
+			t.Errorf("%+v: in %v, known %v", c, in, known)
+		}
+	}
+}
+
 func TestWithinAnEndThatNamesAnUpdate(t *testing.T) {
 	for _, c := range []struct {
 		version, before, upTo string
@@ -150,7 +180,7 @@ func TestWithinAnEndThatNamesAnUpdate(t *testing.T) {
 		{"4", "", "<4", false, true},
 		{"4", "<=4", "", true, true},
 		{"5.0.0", "< 6.0.2, < 5.2.6", "", false, false},
-		{"5.0.0", "", "4.1,4.2", false, false},
+		{"5.0.0", "", "4.1,4.2", false, true},
 		{"0.9.0", "<4", "", false, true},
 	} {
 		if in, ok := Within("generic", "", c.version, "1.0.0", c.before, c.upTo); in != c.in || ok != c.ok {
