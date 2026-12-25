@@ -62,6 +62,7 @@ type affRow struct {
 // cveData groups the affected rows of one cveId by product (affectedId).
 type cveData struct {
 	source       string
+	tagged       bool // a row names the release in its vendor (Debian:12)
 	products     map[string][]affRow
 	productOrder []string
 }
@@ -187,7 +188,7 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	// because the outer query re-selects all rows for the surviving cveIds.
 	rows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT a."cveId", a.uuid, a.source, v.status, v."versionType",
-		       v.version, v."lessThan", v."lessThanOrEqual", v."isValidVersion", v.changes
+		       v.version, v."lessThan", v."lessThanOrEqual", v."isValidVersion", v.changes, COALESCE(a."vendor", '')
 		FROM "CVEAffected" a
 		JOIN "CVEMetadata" cm ON cm."cveId" = a."cveId" AND cm.source = a.source
 		JOIN "CVEAffectedVersion" v ON v."affectedId" = a.uuid
@@ -221,11 +222,11 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	facts := map[string]affectedFacts{}
 
 	for rows.Next() {
-		var cveID, affectedID, source, status string
+		var cveID, affectedID, source, status, vendor string
 		var versionType, versionValue, lessThan, lessThanOrEqual, changesRaw *string
 		var isValidVersion *bool
 		if err := rows.Scan(&cveID, &affectedID, &source, &status, &versionType,
-			&versionValue, &lessThan, &lessThanOrEqual, &isValidVersion, &changesRaw); err != nil {
+			&versionValue, &lessThan, &lessThanOrEqual, &isValidVersion, &changesRaw, &vendor); err != nil {
 			continue
 		}
 		// Skip rows the normaliser marked invalid (before recording any fact).
@@ -244,6 +245,7 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 			perCve[cveID] = cd
 			cveOrder = append(cveOrder, cveID)
 		}
+		cd.tagged = cd.tagged || strings.Contains(vendor, ":")
 		vt := derefStr(versionType)
 		if vt == "" {
 			vt = dep.Ecosystem
@@ -318,7 +320,7 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		if src == "" {
 			src = "CVEAffected"
 		}
-		m := Match{CveID: cveID, Source: src, Method: method, VulnerableRange: rangeStr}
+		m := Match{CveID: cveID, Source: src, Method: method, VulnerableRange: rangeStr, tagged: cd.tagged, ranges: facts[cveID].ranges}
 		switch verdict {
 		case cveSpecific:
 			m.isSpecific = true
@@ -435,6 +437,7 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 	beforeStart, unreadable := false, false
 
 	for _, r := range rows {
+		installed := installedFor(eco, installed, r)
 		// "Unaffected from X on, never regressed" (a concrete start, lessThan "*"):
 		// the installed version is decisively unaffected when it is at or past X.
 		// A distribution that rules a CVE out for its package says exactly this

@@ -19,6 +19,13 @@ type Match struct {
 	isWildcard bool // evidence is an "all versions" ("*") signal
 	isCoarse   bool // evidence has no version math (cpe / version-less purl / inconclusive range)
 	isSpecific bool // matched an exact version or a bounded range
+
+	// tagged: a row of the installed release stated it (Debian:12, not Debian).
+	// Only MatchOSPackage reads it.
+	tagged bool
+
+	// ranges are all the ranges the advisory states for the package, for the same reader.
+	ranges []factRange
 }
 
 // MatchDependency runs all match methods for a single dependency and returns
@@ -48,6 +55,7 @@ func MatchDependency(ctx context.Context, q Querier, dep Dependency) ([]Match, e
 			ex.isWildcard = ex.isWildcard || mm.isWildcard
 			ex.isCoarse = ex.isCoarse || mm.isCoarse
 			ex.isSpecific = ex.isSpecific || mm.isSpecific
+			ex.tagged = ex.tagged || mm.tagged
 			seen[mm.CveID] = ex
 			return
 		}
