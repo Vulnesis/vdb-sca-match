@@ -209,7 +209,7 @@ func TestRollingPrevSemverFallsBackToThePrevDayWhenUnorderable(t *testing.T) {
 		"alpha", "2026-05-01T00:00:00Z",
 		"bravo", "2026-05-02T00:00:00Z",
 		"charlie", "2026-05-03T00:00:00Z")
-	p := Pick("npm", "", c)
+	p := Pick("github-actions", "", c)
 	if p.Orderable {
 		t.Fatal("expected an unorderable package")
 	}

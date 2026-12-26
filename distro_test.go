@@ -17,6 +17,10 @@ func TestDistroEcosystem(t *testing.T) {
 		"pkg:alpm/manjaro/curl@8.11.0-1":                                  "arch",
 		"pkg:alpm/aur/yay@12.4.2-1":                                       "",
 		"pkg:deb/kali/foo@1":                                              "",
+		"pkg:deb/ubuntu%2Fzvbi@0.2.35-13":                                 "ubuntu",
+		"pkg:deb/debianutils@5.7-0.4":                                     "",
+		"pkg:rpm/redhat-release@9.4-0.5.el9?distro=almalinux-9.4":         "almalinux",
+		"pkg:apk/alpine-baselayout@3.4.3-r2":                              "",
 		"pkg:npm/lodash@4.17.21":                                          "",
 		"pkg:generic/amazon/ec2?arn=x":                                    "",
 		"not a purl":                                                      "",
@@ -106,14 +110,52 @@ func TestEpochVersion(t *testing.T) {
 		{"pkg:rpm/amazon/x@1-1?epoch=0&distro=amazon-2023", "1-1", "1-1"},
 		{"pkg:rpm/amazon/x@1:1-1?epoch=1&distro=amazon-2023", "1:1-1", "1:1-1"},
 		{"pkg:rpm/amazon/x@1-1?epoch=junk&distro=amazon-2023", "1-1", "1-1"},
-		// Other rpm distributions keep their version: their rows are not written with an epoch.
-		{"pkg:rpm/redhat/openssl@3.0.7-24.el9?epoch=1&distro=rhel-9", "3.0.7-24.el9", "3.0.7-24.el9"},
+		{"pkg:rpm/almalinux/openssl@3.0.7-28.el9_4?epoch=1&distro=almalinux-9.4", "3.0.7-28.el9_4", "1:3.0.7-28.el9_4"},
+		{"pkg:rpm/redhat/openssl@3.0.7-24.el9?epoch=1&distro=rhel-9", "3.0.7-24.el9", "1:3.0.7-24.el9"},
+		{"pkg:rpm/rocky/vim-minimal@9.1.083-9.el10_2.22?epoch=2&distro=rocky-10.2", "9.1.083-9.el10_2.22", "2:9.1.083-9.el10_2.22"},
+		{"pkg:rpm/opensuse/x@1-1?epoch=3&distro=opensuse-leap-15.6", "1-1", "3:1-1"},
+		// Fedora is left as it is: no rows of its own were compared.
+		{"pkg:rpm/fedora/x@1-1?epoch=3&distro=fedora-42", "1-1", "1-1"},
 		{"pkg:rpm/amazon/x?epoch=1&distro=amazon-2023", "", ""},
 		{"not a purl", "1.0", "1.0"},
 	}
 	for _, c := range cases {
 		if got := EpochVersion(c.purl, c.in); got != c.want {
 			t.Errorf("EpochVersion(%q, %q) = %q, want %q", c.purl, c.in, got, c.want)
+		}
+	}
+}
+
+// An rpm row states the epoch in one feed and leaves it out in another. Both must
+// give the same answer for a package that has one.
+func TestRPMRowsWithAndWithoutEpoch(t *testing.T) {
+	row := func(version, lessThan string) *cveData {
+		return &cveData{productOrder: []string{"p"}, products: map[string][]affRow{
+			"p": {{status: "affected", versionType: "rpm", version: version, lessThan: lessThan}},
+		}}
+	}
+	for _, c := range []struct {
+		distro, installed, fixed string
+		want                     bool
+	}{
+		{"rocky", "2:9.1.083-9.el10_2.22", "2:9.1.083-9.el10_2.7", false},
+		{"rocky", "2:9.1.083-9.el10_2.22", "9.1.083-9.el10_2.7", false},
+		{"rocky", "2:9.1.083-9.el10_2.22", "2:9.1.083-9.el10_2.30", true},
+		{"rocky", "2:9.1.083-9.el10_2.22", "9.1.083-9.el10_2.30", true},
+		{"redhat", "1:1.12.20-8.el9", "1:1.12.20-7.el9_1", false},
+		{"redhat", "1:3.0.7-6.el9_2", "3.0.7-27.el9", true},
+		{"rocky", "1:1.0-1.el9", "2.0-1.el9", true},
+		{"almalinux", "1:3.0.7-6.el9_2", "1:3.0.7-27.el9", true},
+		{"suse", "1:2.0-1", "2.0-3", true},
+		{"suse", "1:2.0-1", "2.0-1", false},
+		// No epoch installed: a row with one is above it, as rpm says.
+		{"redhat", "1.12.20-8.el9", "1:1.12.20-7.el9_1", true},
+		// Amazon Linux writes every epoch, so a row without one is epoch 0.
+		{"amazon", "1:3.0.8-1", "3.0.9-1", false},
+	} {
+		got, _, _ := evaluateCVE(c.installed, c.distro, row("0", c.fixed))
+		if (got == cveSpecific) != c.want {
+			t.Errorf("%s %s, fixed in %s: verdict %v, want affected %v", c.distro, c.installed, c.fixed, got, c.want)
 		}
 	}
 }

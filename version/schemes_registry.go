@@ -13,7 +13,7 @@ var registry = map[string]algo{
 	"hex":       semverAlgo{semverOpts{vPrefix: "forbidden", minParts: 3, maxParts: 3}},
 	"pub":       semverAlgo{semverOpts{vPrefix: "forbidden", minParts: 3, maxParts: 3, buildCompared: true, leadingZeros: true}},
 	"swift":     semverAlgo{semverOpts{vPrefix: "optional", minParts: 2, maxParts: 3, leadingZeros: true, lax: true, laxBuild: true}},
-	"go":        semverAlgo{semverOpts{vPrefix: "required", minParts: 1, maxParts: 3, goPseudo: true, buildStable: goBuildStable}},
+	"go":        semverAlgo{semverOpts{vPrefix: "optional", minParts: 1, maxParts: 3, goPseudo: true, buildStable: goBuildStable}},
 	"helm":      semverAlgo{semverOpts{vPrefix: "optional", minParts: 1, maxParts: 3, leadingZeros: true, noPreLeadingZeros: true}},
 	"terraform": semverAlgo{semverOpts{vPrefix: "optional", minParts: 1, maxParts: 8, leadingZeros: true, lax: true, bareLetterPre: true, emptyPartQuirk: true}},
 	"julia":     semverAlgo{semverOpts{vPrefix: "optional", minParts: 1, maxParts: 3, buildCompared: true, leadingZeros: true, lax: true, laxBuild: true, bareLetterPre: true, upperV: true, emptyBuildHighest: true}},
@@ -51,6 +51,9 @@ func ClassifyScheme(scheme, v string) Info {
 // CompareScheme orders two versions under the named scheme. ok is false when
 // either is not a version of the scheme.
 func CompareScheme(scheme, a, b string) (int, bool) {
+	if c, ok, commit := compareCommits(a, b); commit {
+		return c, ok
+	}
 	impl, ok := registry[scheme]
 	if !ok {
 		return 0, false

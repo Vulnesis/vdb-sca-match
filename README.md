@@ -69,9 +69,10 @@ every ecosystem the platform knows (`version.SchemeFor`):
   the highest stable version (v1.9.2 newest gives v1.9.1) and needs no dates; when versions
   cannot be ordered it is the member of `rollingPrevDay` closest to `running`
   (reason `semver-fallback-day`). Both keep exposed releases, as `rolling` does.
-- The hold: in npm, PyPI, crates.io and NuGet a new release is left out of every pick except
+- The hold: in a registry listed in `holdEcosystems` a new release is left out of every pick except
   `parity` until its malware scan is complete (when the caller tells its `Scan`), for at most 24 hours after it was published or
-  discovered, whichever is earlier. `Held` lists those releases with their end time. The running
+  discovered, whichever is earlier. A registry is listed once 90% of its releases are scanned within
+  24 hours of publication. `Held` lists those releases with their end time. The running
   version is not held while nothing is known against it. The hold never makes `stable` name a
   release below the running version or of another major version: it is empty with the reason
   `scan-pending`, and `StableHeld` names the fix. A running version marked `Malware` is the
