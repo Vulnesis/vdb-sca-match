@@ -18,7 +18,7 @@ var (
 
 // spellings are other names of the very same registry. sameAs is not used here: it also joins
 // registries that only share advisories, such as Homebrew's formulas and casks.
-var spellings = map[string]string{"actions": "github-actions", "githubactions": "github-actions", "go-dev": "go"}
+var sameRegistryAs = map[string]string{"actions": "github-actions", "githubactions": "github-actions", "go-dev": "go"}
 
 // fixedBy says what a version must look like where every other one is a name that can move to
 // another content: the tag of an image, or the tag or branch of a repository. npm, Cargo and Go
@@ -41,7 +41,7 @@ var fixedBy = map[string]*regexp.Regexp{
 // same to the letter. Build text ("+incompatible", "+build.5") is part of the version everywhere.
 func Release(ecosystem, name, version string) string {
 	eco, name, version := Canonical(ecosystem), strings.TrimSpace(name), strings.TrimSpace(version)
-	if s, ok := spellings[eco]; ok {
+	if s, ok := sameRegistryAs[eco]; ok {
 		eco = s
 	}
 	if eco == "" || name == "" || NoSingle(eco) || strings.ContainsFunc(eco+name+version, unicode.IsControl) {
