@@ -61,7 +61,7 @@ func TestOf(t *testing.T) {
 func TestName(t *testing.T) {
 	for in, want := range map[string]string{
 		"npm": "npm", "golang": "go", "go-dev": "go", "composer": "packagist", "gem": "rubygems",
-		"homebrew-cask": "homebrew", "homebrew-bottle": "homebrew", "chainguard": "wolfi", "PyPI": "pypi",
+		"homebrew-cask": "homebrew", "homebrew-bottle": "homebrew", "vscode-extension": "vscode", "chainguard": "wolfi", "PyPI": "pypi",
 		"docker": "dockerhub", "oci": "dockerhub", "container": "dockerhub", "actions": "github-actions",
 		"githubactions": "github-actions", "github-actions": "github-actions", "terraform": "terraform", "deb": "",
 		"conda": "", "helm": "", "bitnami": "", "tuxcare": "", "mageia": "", // a caller keeps every row for these
