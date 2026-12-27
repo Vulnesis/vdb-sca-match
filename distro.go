@@ -258,15 +258,17 @@ func dropUpdateNotices(ctx context.Context, q Querier, found []Match) ([]Match, 
 // cve.org's "alpine busybox < 1.36.1-r25" is Alpine 3.21's, while
 // ALPINE-CVE-2023-42366 fixes Alpine 3.18 at 1.36.1-r6. The release's own
 // rows are found under the CVE id or the distribution's (ALPINE-CVE-...).
-// $1 is the package name.
+// $1 is the package name. The ids that have a row for the release are read once: a kernel CVE has some
+// 270 rows, and looking for one of the release in each of 7,000 CVEs read a gigabyte.
 func releaseClause(alias string, n int) string {
 	return fmt.Sprintf(`(LOWER(%[1]s."vendor") = $%[2]d OR LOWER(%[1]s."vendor") LIKE $%[2]d || ':%%'
 		OR (POSITION(':' IN COALESCE(%[1]s."vendor", '')) = 0
-		    AND NOT EXISTS (
-		      SELECT 1 FROM "CVEAffected" rr
-		      WHERE rr."cveId" IN (%[1]s."cveId", UPPER(split_part($%[2]d, ':', 1)) || '-' || %[1]s."cveId")
-		        AND (LOWER(rr."vendor") = $%[2]d OR LOWER(rr."vendor") LIKE $%[2]d || ':%%')
-		        AND LOWER(COALESCE(rr."packageName", rr.product)) = LOWER($1))))`, alias, n)
+		    AND %[1]s."cveId" NOT IN (
+		      SELECT unnest(ARRAY[rr."cveId", CASE WHEN starts_with(rr."cveId", UPPER(split_part($%[2]d, ':', 1)) || '-')
+		          THEN substr(rr."cveId", length(split_part($%[2]d, ':', 1)) + 2) ELSE rr."cveId" END])
+		      FROM "CVEAffected" rr
+		      WHERE (LOWER(rr."vendor") = $%[2]d OR LOWER(rr."vendor") LIKE $%[2]d || ':%%')
+		        AND %[3]s)))`, alias, n, distroNameExpr("rr"))
 }
 
 var debianCodenames = map[string]string{

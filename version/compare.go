@@ -31,7 +31,13 @@ func Within(ecosystem, versionType, version, lowerBound, lessThan, lessThanOrEqu
 	if version == "" {
 		return false, false
 	}
+	lowerBound, lessThan, lessThanOrEqual = Bounds(lowerBound, lessThan, lessThanOrEqual)
+	lessThan, lessThanOrEqual, _ = PastList(ecosystem, versionType, version, lessThan, lessThanOrEqual)
 	lowerBound, lessThan, lessThanOrEqual = startOf(boundVersion(lowerBound)), boundVersion(lessThan), boundVersion(lessThanOrEqual)
+	lessThan, _ = LineEnd(lessThan)
+	if line, ok := LineEnd(lessThanOrEqual); ok && lessThan == "" {
+		lessThan, lessThanOrEqual = line, ""
+	}
 
 	scheme := pickScheme(versionType, ecosystem)
 
@@ -39,12 +45,21 @@ func Within(ecosystem, versionType, version, lowerBound, lessThan, lessThanOrEqu
 	lowerUnparsed := false
 	if lowerBound != "" {
 		cmp, parsed := compareWithScheme(scheme, version, lowerBound)
+		parsed = parsed && !NamesNoStart(lowerBound)
 		if parsed && cmp < 0 {
 			return false, true
 		}
 		// Unparseable: say so. Comparing the strings ("1.19.4" < "1.6.7.1") is not
 		// an ordering of versions, so the answer below can only be inconclusive.
 		lowerUnparsed = !parsed
+	}
+
+	end := lessThan
+	if end == "" {
+		end = lessThanOrEqual
+	}
+	if Unread(end) {
+		return false, false
 	}
 
 	// Check lessThan upper bound (exclusive)
@@ -107,7 +122,11 @@ func compareWithScheme(scheme, a, b string) (int, bool) {
 	case "semver":
 		return compareSemver(a, b)
 	case "pep440":
-		return comparePEP440(a, b)
+		// "1.0-p9" is no Python version. The generic comparison orders it, as the database does.
+		if c, ok := comparePEP440(a, b); ok {
+			return c, true
+		}
+		return compareSegments(a, b)
 	case "maven":
 		return compareMaven(a, b)
 	}
@@ -150,12 +169,31 @@ var pseudoStamp = regexp.MustCompile(`^(.*\.)?([0-9]{14})(-[0-9a-f]{12})?$`)
 
 // compareSegments orders two versions that are not valid semver (a four-part gem
 // version like 1.6.7.1, a .rc suffix) by numeric segments. Only a version made of
-// dotted segments can be ordered this way; anything else is not comparable.
+// dotted segments can be ordered this way, and two that start with the same letters
+// ("S9" and "S10"); anything else is not comparable, a short commit such as "9fceb02" least of all.
+//
+// For pypi and semver alike this answers only where the scheme's reader gives none. Two readers are
+// no total order: "1.0-c.x" is before "1.0.dev1", that is before "1.0", and "1.0" before "1.0-c.x".
 func compareSegments(a, b string) (int, bool) {
-	if !segmentedVersion(a) || !segmentedVersion(b) {
+	a, b = normalizeSemver(strings.TrimSpace(a)), normalizeSemver(strings.TrimSpace(b))
+	la, ra := leadingLetters(a)
+	lb, rb := leadingLetters(b)
+	if IsCommitLike(a) || IsCommitLike(b) || !strings.EqualFold(la, lb) || !segmentedVersion(ra) || !segmentedVersion(rb) {
 		return 0, false
 	}
-	return compareGeneric(normalizeSemver(a), normalizeSemver(b))
+	return compareGeneric(ra, rb)
+}
+
+// leadingLetters splits the letters before the first number, and what separates them, from the rest.
+func leadingLetters(s string) (letters, rest string) {
+	i := 0
+	for i < len(s) && (s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z') {
+		i++
+	}
+	if i > 0 {
+		return s[:i], strings.TrimLeft(s[i:], "-_.")
+	}
+	return "", s
 }
 
 func segmentedVersion(v string) bool {
@@ -263,7 +301,7 @@ func compareSegment(a, b string) int {
 				return c
 			}
 			switch {
-			case ra == rb:
+			case strings.EqualFold(ra, rb):
 				return 0
 			case ra == "":
 				return -suffixOrder(rb)
@@ -301,6 +339,11 @@ func compareSegment(a, b string) int {
 			return -1 // 1.0- < 1.0
 		}
 		return 1
+	}
+	// "S9" before "S10", as in Junos 19.4R3-S10. An empty segment and one that starts with a digit
+	// come before every letter.
+	if a != "" && b != "" && !isDigit(a[0]) && !isDigit(b[0]) {
+		return compareSuffix(a, b)
 	}
 	return strings.Compare(a, b)
 }
@@ -342,8 +385,8 @@ func suffixOrder(suffix string) int {
 	return 1
 }
 
-// compareSuffix orders two suffixes of the same kind: the letters as text,
-// then what follows them ("rc2" before "rc10").
+// compareSuffix orders two suffixes of the same kind: the letters as text, whatever their case
+// ("r1" before "R3"), then what follows them ("rc2" before "rc10").
 func compareSuffix(a, b string) int {
 	i, j := 0, 0
 	for i < len(a) && (a[i] < '0' || a[i] > '9') {
@@ -352,7 +395,7 @@ func compareSuffix(a, b string) int {
 	for j < len(b) && (b[j] < '0' || b[j] > '9') {
 		j++
 	}
-	if c := strings.Compare(a[:i], b[:j]); c != 0 {
+	if c := strings.Compare(strings.ToLower(a[:i]), strings.ToLower(b[:j])); c != 0 {
 		return c
 	}
 	return compareSegment(a[i:], b[j:])

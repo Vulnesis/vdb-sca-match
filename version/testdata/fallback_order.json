@@ -1,0 +1,17 @@
+[
+  {"a": "1.0-S9", "b": "1.0-S10", "type": "pypi", "order": -1},
+  {"a": "1.0S9", "b": "1.0S10", "type": "pypi", "order": -1},
+  {"a": "1.0-p9", "b": "1.0-p10", "type": "pypi", "order": -1},
+  {"a": "1.0p9", "b": "1.0p10", "type": "pypi", "order": -1},
+  {"a": "1.0-u9", "b": "1.0-u10", "type": "pypi", "order": -1},
+  {"a": "1.0u9", "b": "1.0u10", "type": "pypi", "order": -1},
+  {"a": "1.0-p9", "b": "1.1", "type": "pypi", "order": -1},
+  {"a": "2.0-beta9", "b": "2.0-beta10", "type": "pypi", "order": -1},
+  {"a": "1.0.0S9", "b": "1.0.0S10", "type": "semver", "order": -1},
+  {"a": "1.0.0p9", "b": "1.0.0p10", "type": "semver", "order": -1},
+  {"a": "1.0.0u9", "b": "1.0.0u10", "type": "semver", "order": -1},
+  {"a": "1.0.0-S9", "b": "1.0.0-S10", "type": "semver", "order": 1},
+  {"a": "1.0.0-p9", "b": "1.0.0-p10", "type": "semver", "order": 1},
+  {"a": "1.0.0-u9", "b": "1.0.0-u10", "type": "semver", "order": 1},
+  {"a": "2.0-beta9", "b": "2.0-beta10", "type": "semver", "order": 1}
+]

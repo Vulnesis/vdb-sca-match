@@ -1,13 +1,17 @@
 package match
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"regexp"
+	"strconv"
 	"strings"
 
 	ver "github.com/Vulnesis/vdb-sca-match/version"
+	"github.com/jackc/pgx/v5"
 )
 
 // affectedFacts summarises, per cveId, what affected-version evidence was seen
@@ -21,6 +25,10 @@ type affectedFacts struct {
 	// hasBounded: a range with a real upper bound. It says the package WAS fixed, so it
 	// contradicts any claim that every version is affected.
 	hasBounded bool
+	// unreadEnds are the starts of the ranges whose end names no version ("unspecified"), except those
+	// that start after the installed version. Nobody can say where they end, so they are no evidence of
+	// a fix, and only a range with a real upper bound that holds their start closes them.
+	unreadEnds []string
 	// hasOpenRange: "introduced X, never fixed" (a concrete start, lessThan "*"). OSV
 	// writes the enumerated releases next to it as `versions`; they are the range
 	// spelled out, not a contradiction of it.
@@ -67,12 +75,21 @@ type cveData struct {
 	productOrder []string
 }
 
-// versionRangeCVELimit bounds the candidate CVE set per package. It is high
-// enough that real packages (django carries a few hundred CVE/GHSA/PYSEC rows)
-// are never truncated; the ordering below (most-recently-published first) means
-// that if a pathological package ever exceeds it, the CVEs kept are the recent
-// ones relevant to current versions rather than ancient advisories.
-const versionRangeCVELimit = 2000
+// versionRangeCVELimit bounds the vulnerabilities that are checked for one package, the most recently
+// published first. The packages of a language registry stay far below it. A project such as linux does
+// not, when it is asked for without an ecosystem: the older ones are not checked, and
+// Dependency.Unchecked says how many. It is a variable for the tests.
+var versionRangeCVELimit = 2000
+
+// readsWhole reports a lookup without that limit: a distribution's own records for one release
+// (ownRecords). Debian 12 has about 15,000 for linux, and half of those that affect its current kernel
+// are not among the newest 2,000. Without a release the records of all releases would be read, so the
+// limit stays, except for Arch and Wolfi, which have no releases.
+// It is a variable for the tests, which compare both reads.
+var readsWhole = func(dep Dependency) bool {
+	distro := CanonicalEcosystem(dep.Ecosystem)
+	return distributions[distro] && (strings.TrimSpace(dep.Release) != "" || distro == "arch" || distro == "wolfi")
+}
 
 // matchVersionRange queries CVEAffected + CVEAffectedVersion for candidates keyed
 // by package name and ecosystem, then decides affected status per CVE using the
@@ -148,6 +165,13 @@ func goModuleMatchExpr(alias string) string {
 	return fmt.Sprintf(`(%[1]s = LOWER($1) OR (%[1]s ~>=~ (LOWER($1) || '/') AND %[1]s ~<~ (LOWER($1) || '0')))`, col)
 }
 
+// distroNameExpr is the equality of nameMatchExpr as a range. For "=" the planner can take the trigram
+// index, which has 5.7 million candidates for the 80,000 rows of "kernel"; a range has the btree only.
+func distroNameExpr(alias string) string {
+	col := fmt.Sprintf(`LOWER(COALESCE(%[1]s."packageName", %[1]s.product))`, alias)
+	return fmt.Sprintf(`(%[1]s ~>=~ LOWER($1) AND %[1]s ~<=~ LOWER($1))`, col)
+}
+
 func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match, map[string]affectedFacts, error) {
 	if dep.Name == "" {
 		return nil, nil, nil
@@ -180,24 +204,29 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		nameA, nameAI = goModuleMatchExpr("a"), goModuleMatchExpr("ai")
 	}
 	args := append([]any{name}, ecoArgs...)
+	if strings.EqualFold(strings.TrimSpace(dep.Ecosystem), "github") {
+		nameA, nameAI, outerEco, innerEco, args = githubClauses(dep)
+	}
 	// The inner subquery bounds the candidate set to versionRangeCVELimit
 	// distinct CVEs, ordered by most-recent publish date so a package with more
 	// advisories than the cap keeps the CVEs relevant to current versions rather
 	// than the lexicographically-first (oldest) ones. GROUP BY (not DISTINCT)
 	// lets us ORDER BY MAX(datePublished); a CVE's version rows are still whole
 	// because the outer query re-selects all rows for the surviving cveIds.
-	rows, err := q.Query(ctx, fmt.Sprintf(`
+	var rows pgx.Rows
+	var err error
+	if readsWhole(dep) {
+		version := dep.Version
+		if dep.Cpe != "" || dep.Purl != "" {
+			version = "" // nothing is left out: a record that does not match can still contradict a match by CPE or purl
+		}
+		rows, err = ownRecords(ctx, q, version, distroNameExpr("a"), outerEco, args)
+	} else {
+		rows, err = q.Query(ctx, fmt.Sprintf(`
 		SELECT a."cveId", a.uuid, a.source, v.status, v."versionType",
-		       v.version, v."lessThan", v."lessThanOrEqual", v."isValidVersion", v.changes, COALESCE(a."vendor", '')
-		FROM "CVEAffected" a
-		JOIN "CVEMetadata" cm ON cm."cveId" = a."cveId" AND cm.source = a.source
-		JOIN "CVEAffectedVersion" v ON v."affectedId" = a.uuid
-		WHERE %s
-		  AND (%s)
-		  AND UPPER(COALESCE(cm.state, 'PUBLISHED')) NOT IN ('REJECTED', 'WITHDRAWN')
-		  AND %s
-		  AND a."cveId" IN (
-		    SELECT ai."cveId" FROM "CVEAffected" ai
+		       v.version, v."lessThan", v."lessThanOrEqual", v."isValidVersion", v.changes, COALESCE(a."vendor", ''), c.total::text
+		FROM (
+		    SELECT ai."cveId", COUNT(*) OVER () AS total FROM "CVEAffected" ai
 		    JOIN "CVEMetadata" cmi ON cmi."cveId" = ai."cveId" AND cmi.source = ai.source
 		    WHERE %s
 		      AND (%s)
@@ -206,12 +235,20 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		    GROUP BY ai."cveId"
 		    ORDER BY MAX(cmi."datePublished") DESC NULLS LAST
 		    LIMIT %d
-		  )
+		) c
+		JOIN "CVEAffected" a ON a."cveId" = c."cveId"
+		JOIN "CVEMetadata" cm ON cm."cveId" = a."cveId" AND cm.source = a.source
+		JOIN "CVEAffectedVersion" v ON v."affectedId" = a.uuid
+		WHERE %s
+		  AND (%s)
+		  AND UPPER(COALESCE(cm.state, 'PUBLISHED')) NOT IN ('REJECTED', 'WITHDRAWN')
+		  AND %s
 		ORDER BY a."cveId", a.uuid`,
-		nameA, outerEco, notWithdrawnSQL(`a."cveId"`),
-		nameAI, innerEco, notWithdrawnSQL(`ai."cveId"`), versionRangeCVELimit),
-		args...,
-	)
+			nameAI, innerEco, notWithdrawnSQL(`ai."cveId"`), versionRangeCVELimit,
+			nameA, outerEco, notWithdrawnSQL(`a."cveId"`)),
+			args...,
+		)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -221,12 +258,13 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	var cveOrder []string
 	facts := map[string]affectedFacts{}
 
+	total := ""
 	for rows.Next() {
 		var cveID, affectedID, source, status, vendor string
 		var versionType, versionValue, lessThan, lessThanOrEqual, changesRaw *string
 		var isValidVersion *bool
 		if err := rows.Scan(&cveID, &affectedID, &source, &status, &versionType,
-			&versionValue, &lessThan, &lessThanOrEqual, &isValidVersion, &changesRaw, &vendor); err != nil {
+			&versionValue, &lessThan, &lessThanOrEqual, &isValidVersion, &changesRaw, &vendor, &total); err != nil {
 			continue
 		}
 		// Skip rows the normaliser marked invalid (before recording any fact).
@@ -259,6 +297,8 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 			lessThanOrEqual: derefStr(lessThanOrEqual),
 			changes:         parseChanges(changesRaw),
 		}
+		row.version, row.lessThan, row.lessThanOrEqual = ver.Bounds(row.version, row.lessThan, row.lessThanOrEqual)
+		row.lessThan, row.lessThanOrEqual, _ = ver.PastList(dep.Ecosystem, row.versionType, installedFor(dep.Ecosystem, dep.Version, row), row.lessThan, row.lessThanOrEqual)
 		if _, ok := cd.products[affectedID]; !ok {
 			cd.productOrder = append(cd.productOrder, affectedID)
 		}
@@ -287,6 +327,10 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 				if row.lessThan != "" || row.lessThanOrEqual != "" {
 					f.endedCommits = append(f.endedCommits, commitStart(row, affectedID))
 				}
+			} else if endsUnread(row) {
+				if !beginsAfter(row, installedFor(dep.Ecosystem, dep.Version, row), dep.Ecosystem) {
+					f.unreadEnds = append(f.unreadEnds, row.version)
+				}
 			} else if row.version != "" || row.lessThan != "" || row.lessThanOrEqual != "" {
 				f.hasSpecific = true
 				if row.lessThan != "" || row.lessThanOrEqual != "" {
@@ -302,6 +346,13 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	// no vulnerabilities.
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
+	}
+	if n, _ := strconv.Atoi(total); n > versionRangeCVELimit {
+		left := n - versionRangeCVELimit
+		log.Printf("[match] %s %s: %d of %d vulnerabilities were not checked (limit %d)", dep.Ecosystem, dep.Key, left, n, versionRangeCVELimit)
+		if dep.Unchecked != nil {
+			*dep.Unchecked = max(*dep.Unchecked, left)
+		}
 	}
 
 	var matches []Match
@@ -386,12 +437,7 @@ func endsBefore(eco, versionType, a, b string) bool {
 	return ok && cmp < 0
 }
 
-// commitLike is a git commit, also a short one: hex digits with a letter and a digit among them.
-var commitLike = regexp.MustCompile(`^(?i:[0-9a-f]{7,64})$`)
-
-func isCommitLike(v string) bool {
-	return commitLike.MatchString(v) && strings.ContainsAny(v, "0123456789") && strings.ContainsAny(strings.ToLower(v), "abcdef")
-}
+func isCommitLike(v string) bool { return ver.IsCommitLike(v) }
 
 // namesAVersion reports whether a row without bounds names one version that can be compared
 // with the installed one. "< 1.5.0", "n/a", a commit, and the 0 that stands for "from the
@@ -408,7 +454,12 @@ func namesAVersion(r affRow, installed, eco string) bool {
 // startsAfter reports whether r is a range without an end that is known to start after
 // the installed version. A start that cannot be compared, a commit among them, is not.
 func startsAfter(r affRow, installed, eco string) bool {
-	if !rowIsOpenRange(r) || isZeroVer(r.version) || isCommitLike(r.version) || strings.EqualFold(r.versionType, "git") {
+	return rowIsOpenRange(r) && beginsAfter(r, installed, eco)
+}
+
+// beginsAfter is startsAfter for a range with any end.
+func beginsAfter(r affRow, installed, eco string) bool {
+	if ver.NamesNoStart(r.version) || isZeroVer(r.version) || isCommitLike(r.version) || strings.EqualFold(r.versionType, "git") {
 		return false
 	}
 	in, ok := ver.Within(eco, r.versionType, installed, r.version, "", "")
@@ -485,14 +536,23 @@ func evaluateProduct(installed, eco string, rows []affRow) (prodVerdict, string,
 		if isZeroVer(lower) {
 			lower = ""
 		}
-		inRange, readable := ver.Within(eco, r.versionType, installed, lower, r.lessThan, r.lessThanOrEqual)
+		lt, lte := r.lessThan, r.lessThanOrEqual
+		if line, ok := ver.LineStart(cmp.Or(lt, lte)); ok && r.status == "unaffected" && (lt != "" || !ver.IsSegmentWildcard(lte)) {
+			lt, lte = line, "" // "unaffected before 8.x" says nothing about 8.5
+		}
+		inRange, readable := ver.Within(eco, r.versionType, installed, lower, lt, lte)
 		if !inRange {
-			unreadable = unreadable || !readable && r.status == "affected"
+			if r.status == "affected" {
+				unreadable = unreadable || !readable
+				// The end is not read, so the only certain answer is that the range starts later.
+				beforeStart = beforeStart || endsUnread(r) && beginsAfter(r, installed, eco)
+			}
 			continue
 		}
 		switch effectiveRowStatus(installed, eco, r) {
 		case "unaffected":
-			haveRangeUnaff = true
+			// Without a start nobody knows what the row clears.
+			haveRangeUnaff = haveRangeUnaff || lower == "" || !ver.NamesNoStart(lower)
 		case "affected":
 			// Of several ranges that hold the installed version, the one that ends first
 			// names the fix of its own branch.
@@ -558,6 +618,15 @@ func rowEndsAtCommit(r affRow, eco string) bool {
 	}
 	// A commit has no order in any ecosystem, so any registry's name will do here.
 	return ver.IsCommitHash("npm", r.lessThan+r.lessThanOrEqual)
+}
+
+// endsUnread reports a range whose end names no version (ver.Unread).
+func endsUnread(r affRow) bool {
+	end := strings.TrimSpace(r.lessThan)
+	if end == "" {
+		end = strings.TrimSpace(r.lessThanOrEqual)
+	}
+	return ver.Unread(end)
 }
 
 // commitStart names where a range in commits starts. A commit belongs to one repository, but every

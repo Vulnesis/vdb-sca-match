@@ -39,8 +39,9 @@ func TestReleaseClauseDefersUntaggedRowsToTheRelease(t *testing.T) {
 	for _, want := range []string{
 		`POSITION(':' IN COALESCE(a."vendor", '')) = 0`,
 		`$4 || ':%'`,
-		`UPPER(split_part($4, ':', 1)) || '-' || a."cveId"`,
-		`= LOWER($1)`,
+		`a."cveId" NOT IN`,
+		`starts_with(rr."cveId", UPPER(split_part($4, ':', 1)) || '-')`,
+		`~>=~ LOWER($1)`,
 	} {
 		if !strings.Contains(c, want) {
 			t.Errorf("clause lacks %s: %s", want, c)

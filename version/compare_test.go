@@ -1,6 +1,13 @@
 package version
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"testing"
+
+	"github.com/Masterminds/semver/v3"
+	pep440 "github.com/aquasecurity/go-pep440-version"
+)
 
 func TestCompareSemver(t *testing.T) {
 	cases := []struct {
@@ -95,6 +102,15 @@ func TestCompareGeneric(t *testing.T) {
 		{"1.0.10", "1.0.2k", 1},
 		{"1.0rc1", "1.0", -1},
 		{"2.0b2", "2.0", -1},
+		// Letters count without regard to case, and a number behind them as a number.
+		{"19.4r1", "19.4R3", -1},
+		{"19.4R3", "19.4r3", 0},
+		{"19.4R10", "19.4r9", 1},
+		{"19.4R3-S9", "19.4R3-S10", -1},
+		{"19.4R3-s10", "19.4R3-S9", 1},
+		{"19.4R3", "19.4R3-S1", -1},
+		{"22.2R2-S1-EVO", "22.2R2-S10-EVO", -1},
+		{"1.0-RC1", "1.0-rc2", -1},
 	}
 	for _, c := range cases {
 		got, ok := Compare("deb", "", c.a, c.b)
@@ -202,7 +218,7 @@ func genericSegmentCorpus() []string {
 		"9223372036854775808",     // max int64 + 1, overflows
 		"99999999999999999999999", // overflows int64
 		"a", "b", "z", "A", "B", "alpha", "beta", "rc", "RC",
-		"1a", "a1", "0a", "1a2", "12a34",
+		"1a", "a1", "0a", "1a2", "12a34", "A1", "S9", "S10", "s10", "1R3", "1r10",
 	}
 }
 
@@ -446,6 +462,101 @@ func TestGoPseudoVersionAgainstOneWithoutItsCommit(t *testing.T) {
 		}
 		if got, ok := Compare("go", "", c.b, c.a); got != -c.want || !ok {
 			t.Errorf("%s against %s: %d %v, want %d", c.b, c.a, got, ok, -c.want)
+		}
+	}
+}
+
+// The order of releases that carry letters. The table is shared with the database and the firewall, so
+// change them together.
+func TestTheOrderOfLetters(t *testing.T) {
+	testOrderTable(t, "testdata/letter_order.json")
+}
+
+// Versions that the reader of their type refuses get the generic order. The hyphen makes a semver
+// pre-release, and semver itself compares that as text: "beta10" comes before "beta9".
+func TestTheOrderWithoutAReader(t *testing.T) {
+	testOrderTable(t, "testdata/fallback_order.json")
+	for _, v := range []string{"unspecified", "n/a", "1.0 or later", "*", "S9"} {
+		if c, ok := Compare("pypi", "", "1.0", v); ok {
+			t.Errorf("1.0 against %q: %d, want no answer", v, c)
+		}
+	}
+	for _, eco := range []string{"pypi", "npm"} {
+		if c, ok := Compare(eco, "", "20230721a", "20240101b1"); !ok || c != -1 {
+			t.Errorf("%s: two days with a letter: %d, %v, want -1", eco, c, ok)
+		}
+		for _, commit := range []string{"9fceb02", "9fceb02d0ae598e9"} {
+			for _, v := range []string{"2.0", "1.0.0", commit} {
+				if c, ok := Compare(eco, "", v, commit); ok {
+					t.Errorf("%s: %q against the commit %s: %d, want no answer", eco, v, commit, c)
+				}
+			}
+		}
+		// The letters are the same, whatever separates them from the number.
+		for _, c := range []struct {
+			a, b string
+			want int
+		}{{"release-2.0", "release1.0", 1}, {"release-1.0", "release1.0", 0}, {"release-1.9", "release-1.10", -1}} {
+			if got, ok := Compare(eco, "", c.a, c.b); !ok || got != c.want {
+				t.Errorf("%s: %q %q: %d, %v, want %d", eco, c.a, c.b, got, ok, c.want)
+			}
+		}
+	}
+}
+
+// The table of the database, copied unchanged. "unread" says that the reader of the type gives no
+// answer and the generic order decides.
+func TestTheOrderOfTheDatabase(t *testing.T) {
+	raw, err := os.ReadFile("testdata/sql_letter_order.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Type, Left, Right string
+		Expected          any
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	readers := map[string]func(string) bool{
+		"pep440": func(v string) bool { _, err := pep440.Parse(v); return err == nil },
+		"semver": func(v string) bool { _, err := semver.NewVersion(v); return err == nil },
+	}
+	for _, c := range cases {
+		want, unread := 0, c.Expected == "unread"
+		if unread {
+			want, _ = compareGeneric(c.Left, c.Right)
+			if want != -1 {
+				t.Errorf("generic %q %q: %d", c.Left, c.Right, want)
+			}
+		} else {
+			want = int(c.Expected.(float64))
+		}
+		if read := readers[c.Type]; read != nil && (read(c.Left) && read(c.Right)) == unread {
+			t.Errorf("%s %q %q: read %v", c.Type, c.Left, c.Right, unread)
+		}
+		if got, ok := Compare("", c.Type, c.Left, c.Right); !ok || got != want {
+			t.Errorf("%s %q %q: %d, %v, want %d", c.Type, c.Left, c.Right, got, ok, want)
+		}
+	}
+}
+
+func testOrderTable(t *testing.T, path string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		A, B, Type string // no type: the generic order
+		Order      int
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	for _, c := range cases {
+		if got, ok := Compare("", c.Type, c.A, c.B); !ok || got != c.Order {
+			t.Errorf("%q %q: %d, %v, want %d", c.A, c.B, got, ok, c.Order)
 		}
 	}
 }

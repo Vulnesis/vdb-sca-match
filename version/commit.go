@@ -5,6 +5,18 @@ import (
 	"strings"
 )
 
+// commitLike is a git commit, also a short one: hex digits with a letter and a digit among them.
+var commitLike = regexp.MustCompile(`^(?i:[0-9a-f]{7,64})$`)
+
+// datedVersion is a day with a letter after it, as in "20230721a" and "20240101b1".
+var datedVersion = regexp.MustCompile(`^(?i:(19|20)[0-9]{2}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])[a-f][0-9]{0,2})$`)
+
+// IsCommitLike reports a commit, also a short one. "20261224" is a number and may be a version,
+// and so is a day with a letter after it.
+func IsCommitLike(v string) bool {
+	return !datedVersion.MatchString(v) && commitLike.MatchString(v) && strings.ContainsAny(v, "0123456789") && strings.ContainsAny(strings.ToLower(v), "abcdef")
+}
+
 // releaseSchemes are the package registries that publish under version numbers.
 var releaseSchemes = map[string]bool{
 	"semver": true, "pep440": true, "cargo": true, "nuget": true, "rubygems": true, "composer": true,
@@ -41,7 +53,15 @@ func IsRelease(ecosystem, v string) bool {
 	if startsWithDigit.MatchString(v) {
 		return true
 	}
-	_, ok := Compare(ecosystem, "", v, v)
+	// Compare orders "weblate-2.9" and "weblate-2.10". That does not make them releases.
+	ok := false
+	switch scheme := pickScheme("", ecosystem); scheme {
+	case "semver": // a version starts with a number
+	case "pep440":
+		_, ok = comparePEP440(v, v)
+	default:
+		_, ok = compareWithScheme(scheme, v, v)
+	}
 	return ok
 }
 

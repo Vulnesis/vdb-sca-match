@@ -15,14 +15,23 @@ import ver "github.com/Vulnesis/vdb-sca-match/version"
 // The signal is deliberately narrow: the finer id must have more ranges, and both ids must
 // span the same envelope (the same lowest start and the same highest end). Two sources
 // describing one span, one with a gap in it, is a backport; a source that merely knows less
-// does not have that shape.
-func applyFinerBranchRanges(seen map[string]Match, facts map[string]affectedFacts, groupOf map[string]string, installed, eco string) {
-	if installed == "" {
-		return
+// does not have that shape. A bulletin that names several CVEs does not make them one
+// vulnerability: CISA's ranges for CVE-2023-44177 said nothing about CVE-2023-44189 (Junos OS).
+func applyFinerBranchRanges(seen map[string]Match, facts map[string]affectedFacts, sameOf map[string]string, installed, eco string) {
+	for _, id := range finerBranches(seen, facts, sameOf, installed, eco) {
+		delete(seen, id)
 	}
+}
+
+// finerBranches returns the matches that applyFinerBranchRanges drops.
+func finerBranches(seen map[string]Match, facts map[string]affectedFacts, sameOf map[string]string, installed, eco string) []string {
+	if installed == "" {
+		return nil
+	}
+	var dropped []string
 	groupKey := func(id string) string {
-		if groupOf != nil {
-			if g, ok := groupOf[id]; ok {
+		if sameOf != nil {
+			if g, ok := sameOf[id]; ok {
 				return g
 			}
 		}
@@ -46,12 +55,16 @@ func applyFinerBranchRanges(seen map[string]Match, facts map[string]affectedFact
 			if len(y.ranges) <= len(x.ranges) || rangesContain(y.ranges, installed, eco) {
 				continue
 			}
+			if staysOpen(y.unreadEnds, y.ranges, eco) {
+				continue // the installed version can be inside the range whose end is not read
+			}
 			if sameEnvelope(x.ranges, y.ranges, eco) {
-				delete(seen, id)
+				dropped = append(dropped, id)
 				break
 			}
 		}
 	}
+	return dropped
 }
 
 // rangesContain reports whether installed falls inside any of the ranges.
