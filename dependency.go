@@ -19,7 +19,8 @@ type Dependency struct {
 	// Release, with a distribution Ecosystem, is the installed release as OSV
 	// names it ("debian:12", "ubuntu:22.04", "alpine:v3.18"; DistroRelease).
 	// A distribution row tagged with another release is skipped; a row that
-	// names no release still applies.
+	// names no release still applies, unless its version is the build of another
+	// release (1.4.11-1.el10_2 on Rocky Linux 9; rpmRelease).
 	Release string
 
 	// Unchecked, when not nil, receives how many vulnerabilities of the package were not checked because

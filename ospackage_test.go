@@ -58,8 +58,10 @@ func TestMatchOSPackageReadsAReleaseAsOneStream(t *testing.T) {
 	}{
 		{"same release, next upstream branch", "pkg:rpm/almalinux/openssl@3.0.7-6.el9_2?distro=almalinux-9.2&epoch=1", "3.0.7-6.el9_2", "AlmaLinux:9", "1:3.5.5-1.el9_7", true},
 		{"same release, already fixed", "pkg:rpm/almalinux/openssl@3.5.5-1.el9_7?distro=almalinux-9.7&epoch=1", "3.5.5-1.el9_7", "AlmaLinux:9", "1:3.5.5-1.el9_7", false},
-		{"row without a release", "pkg:rpm/almalinux/openssl@3.0.7-6.el9_2?distro=almalinux-9.2&epoch=1", "3.0.7-6.el9_2", "AlmaLinux", "1:3.5.5-1.el9_7", false},
-		{"package without a release", "pkg:rpm/almalinux/openssl@3.0.7-6.el9_2?epoch=1", "3.0.7-6.el9_2", "AlmaLinux:9", "1:3.5.5-1.el9_7", false},
+		{"row that names it in the build only", "pkg:rpm/almalinux/openssl@3.0.7-6.el9_2?distro=almalinux-9.2&epoch=1", "3.0.7-6.el9_2", "AlmaLinux", "1:3.5.5-1.el9_7", true},
+		{"package that names it in the build only", "pkg:rpm/almalinux/openssl@3.0.7-6.el9_2?epoch=1", "3.0.7-6.el9_2", "AlmaLinux:9", "1:3.5.5-1.el9_7", true},
+		{"row without a release", "pkg:rpm/almalinux/openssl@3.0.7-6.el9_2?distro=almalinux-9.2&epoch=1", "3.0.7-6.el9_2", "AlmaLinux", "1:3.5.5-1", false},
+		{"package without a release", "pkg:rpm/almalinux/openssl@3.0.7-6?epoch=1", "3.0.7-6", "AlmaLinux:9", "1:3.5.5-1.el9_7", false},
 		{"module streams stay apart", "pkg:rpm/rocky/nodejs@20.11.1-1.module%2Bel9?distro=rocky-9.4&epoch=1", "20.11.1-1.module+el9", "Rocky Linux:9", "1:22.4.0-1.module+el9", false},
 	} {
 		q := &osQuerier{distro: [][]any{osRow("ALSA-1", c.vendor, c.fixed)}}

@@ -257,6 +257,7 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 	perCve := map[string]*cveData{}
 	var cveOrder []string
 	facts := map[string]affectedFacts{}
+	rpmRel := rpmRelease(dep.Ecosystem, dep.Release, dep.Version)
 
 	total := ""
 	for rows.Next() {
@@ -277,13 +278,6 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 			continue
 		}
 
-		cd := perCve[cveID]
-		if cd == nil {
-			cd = &cveData{source: source, products: map[string][]affRow{}}
-			perCve[cveID] = cd
-			cveOrder = append(cveOrder, cveID)
-		}
-		cd.tagged = cd.tagged || strings.Contains(vendor, ":")
 		vt := derefStr(versionType)
 		if vt == "" {
 			vt = dep.Ecosystem
@@ -299,10 +293,6 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 		}
 		row.version, row.lessThan, row.lessThanOrEqual = ver.Bounds(row.version, row.lessThan, row.lessThanOrEqual)
 		row.lessThan, row.lessThanOrEqual, _ = ver.PastList(dep.Ecosystem, row.versionType, installedFor(dep.Ecosystem, dep.Version, row), row.lessThan, row.lessThanOrEqual)
-		if _, ok := cd.products[affectedID]; !ok {
-			cd.productOrder = append(cd.productOrder, affectedID)
-		}
-		cd.products[affectedID] = append(cd.products[affectedID], row)
 
 		// Record facts from every AFFECTED row (matched or not) for suppression.
 		if row.status == "affected" {
@@ -340,6 +330,23 @@ func matchVersionRange(ctx context.Context, q Querier, dep Dependency) ([]Match,
 			}
 			facts[cveID] = f
 		}
+
+		// Not before the facts: the row still says that the CVE has a fix, so an
+		// "every version" row beside it stays without effect.
+		if otherRPMRelease(rpmRel, row.version, row.lessThan, row.lessThanOrEqual) {
+			continue
+		}
+		cd := perCve[cveID]
+		if cd == nil {
+			cd = &cveData{source: source, products: map[string][]affRow{}}
+			perCve[cveID] = cd
+			cveOrder = append(cveOrder, cveID)
+		}
+		cd.tagged = cd.tagged || strings.Contains(vendor, ":")
+		if _, ok := cd.products[affectedID]; !ok {
+			cd.productOrder = append(cd.productOrder, affectedID)
+		}
+		cd.products[affectedID] = append(cd.products[affectedID], row)
 	}
 	// pgx reports a statement timeout or a cancelled context here, not from
 	// Query. Unchecked, a lookup that ran out of time read as a package with

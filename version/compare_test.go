@@ -560,3 +560,21 @@ func testOrderTable(t *testing.T, path string) {
 		}
 	}
 }
+
+// Rocky Linux writes the architecture behind the build that has the fix.
+func TestAnArchitectureIsNoPartOfAnRpmVersion(t *testing.T) {
+	for _, c := range []struct {
+		version, lessThan string
+		want              bool
+	}{
+		{"2.32.1-50.el8_10", "0:2.32.1-50.el8_10.aarch64", false},
+		{"2.32.1-50.el8_10.x86_64", "0:2.32.1-50.el8_10.aarch64", false},
+		{"2.32.1-49.el8_10", "0:2.32.1-50.el8_10.aarch64", true},
+		{"2.32.1-49.el8_10.x86_64", "2.32.1-50.el8_10", true},
+		{"1.3-8.module+el8.10.0+1616+fc96bc48", "0:1.3-8.module+el8.10.0+1616+fc96bc48.noarch", false},
+	} {
+		if got, ok := Within("rocky", "rpm", c.version, "", c.lessThan, ""); !ok || got != c.want {
+			t.Errorf("Within(rocky, %q < %q) = %v, %v; want %v", c.version, c.lessThan, got, ok, c.want)
+		}
+	}
+}

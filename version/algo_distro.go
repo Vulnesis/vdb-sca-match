@@ -299,6 +299,10 @@ func rpmvercmp(a, b string) int {
 	return -1
 }
 
+// rpmArch is the architecture that Rocky Linux writes after the release in its advisories
+// (2.32.1-50.el8_10.aarch64). It is no part of the version.
+var rpmArch = regexp.MustCompile(`\.(?:aarch64|x86_64|i[3-6]86|ppc64le|ppc64|s390x|armv7hl|riscv64|noarch|src)$`)
+
 func (rpmAlgo) compare(a, b string) (int, bool) {
 	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
 	if !rpmWellFormed(a) || !rpmWellFormed(b) {
@@ -315,7 +319,7 @@ func (rpmAlgo) compare(a, b string) (int, bool) {
 	if ra == "" || rb == "" {
 		return 0, true
 	}
-	return rpmvercmp(ra, rb), true
+	return rpmvercmp(rpmArch.ReplaceAllString(ra, ""), rpmArch.ReplaceAllString(rb, "")), true
 }
 
 func (rpmAlgo) classify(v string) (bool, bool, []string) {
