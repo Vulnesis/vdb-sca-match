@@ -1,6 +1,9 @@
 package version
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestCompareFirmware(t *testing.T) {
 	for _, c := range []struct {
@@ -40,6 +43,22 @@ func TestCompareFirmware(t *testing.T) {
 		back, okBack := CompareFirmware(c.format, c.b, c.a)
 		if okBack != ok || (ok && back != -got) {
 			t.Errorf("CompareFirmware(%q, %q, %q) = %d, %t; not the reverse of %d, %t", c.format, c.b, c.a, back, okBack, got, ok)
+		}
+	}
+}
+
+func TestBIOSVersions(t *testing.T) {
+	for text, want := range map[string][]string{
+		"R2FET55W (1.35 )":  {"1.35", "R2FET55W"},
+		"M2WKT5AA":          {"M2WKT5AA"},
+		"S70 Ver. 01.09.10": {"01.09.10"},
+		"1.15.0":            {"1.15.0"},
+		"P2.90":             nil,
+		"F.42":              nil,
+		"":                  nil,
+	} {
+		if got := BIOSVersions(text); !slices.Equal(got, want) {
+			t.Errorf("BIOSVersions(%q) = %q, want %q", text, got, want)
 		}
 	}
 }

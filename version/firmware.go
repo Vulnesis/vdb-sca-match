@@ -2,8 +2,31 @@ package version
 
 import (
 	"math/big"
+	"regexp"
+	"slices"
 	"strings"
 )
+
+// A BIOS code such as R2FET55W, and a dotted version.
+var (
+	biosCode   = regexp.MustCompile(`^[A-Za-z0-9]{6,12}$`)
+	biosDotted = regexp.MustCompile(`\b\d+(?:\.\d+)+[a-z]?\b`)
+)
+
+// BIOSVersions reads the versions in the text a BIOS reports about itself (DMI
+// "bios_version"), as the vendor's advisories write them: "R2FET55W (1.35 )" is
+// 1.35 and R2FET55W, "S70 Ver. 01.09.10" is 01.09.10, "1.15.0" is itself.
+func BIOSVersions(text string) []string {
+	out := biosDotted.FindAllString(text, -1)
+	if fields := strings.Fields(text); len(fields) > 0 && biosCode.MatchString(fields[0]) {
+		out = append(out, fields[0])
+	}
+	if len(out) > 0 && !slices.Contains(out[1:], out[0]) {
+		return out
+	}
+
+	return slices.Compact(out)
+}
 
 // CompareFirmware orders two firmware versions. format is the device's version
 // format as the LVFS catalogue names it ("triplet", "hex", "dell-bios", ...), or

@@ -3,6 +3,7 @@ package match
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -11,11 +12,22 @@ import (
 
 // Firmware is one installed firmware, as a hardware bill of materials lists it.
 type Firmware struct {
+	// Version is the version as the LVFS catalogue writes it.
 	Version string
+	// AdvisoryVersions is the same version as the vendor writes it, which is what
+	// advisories use. They can differ: a ThinkPad's BIOS is 0.1.35 in LVFS, and
+	// 1.35 or R2FET55W at Lenovo. Empty means that Version is the vendor's too.
+	// version.BIOSVersions reads them from the text a BIOS reports.
+	AdvisoryVersions []string
 	// Format is the LVFS version format, "" when not known.
 	Format string
 	// GUIDs are the hardware identifiers LVFS lists releases under.
 	GUIDs []string
+	// VendorIDs ("USB:0x17EF"), HardwareIDs (the GUIDs of the computer) and
+	// Branch decide which of the releases under a GUID are for this device.
+	VendorIDs   []string
+	HardwareIDs []string
+	Branch      string
 	// Products are the names advisories use for this hardware.
 	Products []FirmwareName
 }
@@ -41,7 +53,7 @@ type FirmwareResult struct {
 // rows alone end as undecided, and the range comes from NVD, cve.org or LVFS.
 func MatchFirmware(ctx context.Context, q Querier, fw Firmware) (FirmwareResult, error) {
 	var res FirmwareResult
-	if strings.TrimSpace(fw.Version) == "" {
+	if strings.TrimSpace(fw.Version) == "" && len(fw.AdvisoryVersions) == 0 {
 		return res, nil
 	}
 	found := map[string]Match{}
@@ -56,6 +68,7 @@ func MatchFirmware(ctx context.Context, q Querier, fw Firmware) (FirmwareResult,
 	if err != nil {
 		return res, fmt.Errorf("firmware advisories: %w", err)
 	}
+	releases = slices.DeleteFunc(releases, func(r FirmwareRelease) bool { return releaseFor(r.requirements, fw) == no })
 	res.Known = len(releases) > 0 || len(facts) > 0
 
 	// The vendor's own word comes first: it clears a CVE too.
@@ -89,28 +102,25 @@ func MatchFirmware(ctx context.Context, q Querier, fw Firmware) (FirmwareResult,
 	return res, nil
 }
 
-type firmwareRelease struct {
-	version, format string
-	fixes           []string
-}
-
-func firmwareReleases(ctx context.Context, q Querier, guids []string) ([]firmwareRelease, error) {
+func firmwareReleases(ctx context.Context, q Querier, guids []string) ([]FirmwareRelease, error) {
 	ids := lowerAll(guids)
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	rows, err := q.Query(ctx, `
-		SELECT version, "versionFormat", "fixesCves"
+		SELECT name, vendor, version, "versionFormat", urgency, COALESCE("detailsUrl", ''),
+		       "fixesCves", COALESCE("releasedAt", 0), requirements
 		  FROM "FirmwareRelease"
 		 WHERE guid = ANY($1) AND remote = 'stable' AND "withdrawnAt" IS NULL`, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []firmwareRelease
+	var out []FirmwareRelease
 	for rows.Next() {
-		var r firmwareRelease
-		if err := rows.Scan(&r.version, &r.format, &r.fixes); err != nil {
+		var r FirmwareRelease
+		if err := rows.Scan(&r.Name, &r.Vendor, &r.Version, &r.Format, &r.Urgency, &r.DetailsURL,
+			&r.FixesCVEs, &r.ReleasedAt, &r.requirements); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -121,20 +131,18 @@ func firmwareReleases(ctx context.Context, q Querier, guids []string) ([]firmwar
 
 // decideByReleases reads which release fixes a CVE. The installed firmware has
 // the fix when any fixing release is not newer than it, and lacks it when every
-// fixing release is newer.
-func decideByReleases(fw Firmware, releases []firmwareRelease, found map[string]Match, cleared, undecided map[string]bool) {
+// fixing release is newer. A release that may be for another device decides nothing.
+func decideByReleases(fw Firmware, releases []FirmwareRelease, found map[string]Match, cleared, undecided map[string]bool) {
 	type state struct {
 		fixed, unknown bool
-		first, format  string
+		first          string
 	}
 	by := map[string]*state{}
 	for _, r := range releases {
-		format := fw.Format
-		if format == "" {
-			format = r.format
-		}
-		cmp, ok := version.CompareFirmware(format, fw.Version, r.version)
-		for _, id := range r.fixes {
+		format := fw.formatFor(r)
+		cmp, ok := version.CompareFirmware(format, fw.Version, r.Version)
+		ok = ok && releaseFor(r.requirements, fw) == yes
+		for _, id := range r.FixesCVEs {
 			id = strings.ToUpper(strings.TrimSpace(id))
 			if id == "" {
 				continue
@@ -150,10 +158,10 @@ func decideByReleases(fw Firmware, releases []firmwareRelease, found map[string]
 			case cmp >= 0:
 				s.fixed = true
 			case s.first == "":
-				s.first, s.format = r.version, format
+				s.first = r.Version
 			default:
-				if c, ok := version.CompareFirmware(format, r.version, s.first); ok && c < 0 {
-					s.first = r.version
+				if c, ok := version.CompareFirmware(format, r.Version, s.first); ok && c < 0 {
+					s.first = r.Version
 				}
 			}
 		}
@@ -233,10 +241,26 @@ func firmwareSpellings(names []FirmwareName) (vendors, products []string) {
 	return vendors, products
 }
 
-// affects reads one version statement. decided is false for a product named
+// affects reads one version statement with each of the vendor's spellings of the
+// installed version, and takes the first that decides.
+func (f firmwareFact) affects(fw Firmware) (affected bool, rng string, decided bool) {
+	spellings, format := fw.AdvisoryVersions, ""
+	if len(spellings) == 0 {
+		spellings, format = []string{fw.Version}, fw.Format
+	}
+	for _, v := range spellings {
+		if affected, rng, decided = f.holds(format, v); decided {
+			return affected, rng, true
+		}
+	}
+
+	return false, "", false
+}
+
+// holds reads the statement for one version. decided is false for a product named
 // without a version, for "all versions" without an end, and for versions that
 // cannot be ordered against the installed one.
-func (f firmwareFact) affects(fw Firmware) (affected bool, rng string, decided bool) {
+func (f firmwareFact) holds(format, installed string) (affected bool, rng string, decided bool) {
 	if f.status != "" && !strings.EqualFold(f.status, "affected") {
 		// "unaffected" and "unknown" rows never make a finding.
 		return false, "", !strings.EqualFold(f.status, "unknown")
@@ -249,11 +273,11 @@ func (f firmwareFact) affects(fw Firmware) (affected bool, rng string, decided b
 		if f.version == "" || version.IsFullWildcard(f.version) {
 			return false, "", false
 		}
-		c, ok := version.CompareFirmware(fw.Format, fw.Version, f.version)
+		c, ok := version.CompareFirmware(format, installed, f.version)
 
 		return ok && c == 0, "= " + f.version, ok
 	}
-	c, ok := version.CompareFirmware(fw.Format, fw.Version, end)
+	c, ok := version.CompareFirmware(format, installed, end)
 	if !ok {
 		return false, "", false
 	}
@@ -265,7 +289,7 @@ func (f firmwareFact) affects(fw Firmware) (affected bool, rng string, decided b
 		sign = "<= "
 	}
 	if start := f.version; start != "" && start != "0" && !version.IsFullWildcard(start) {
-		c, ok := version.CompareFirmware(fw.Format, fw.Version, start)
+		c, ok := version.CompareFirmware(format, installed, start)
 		if !ok {
 			return false, "", false
 		}

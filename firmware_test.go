@@ -10,7 +10,7 @@ import (
 
 // firmwareQuerier answers MatchFirmware's two reads and keeps their arguments.
 type firmwareQuerier struct {
-	releases []firmwareRelease
+	releases []FirmwareRelease
 	facts    []firmwareFact
 	asked    [][]any
 }
@@ -33,7 +33,7 @@ func (q *firmwareQuerier) QueryRow(context.Context, string, ...any) pgx.Row { re
 // releaseRows is fakeRows with the list column of FirmwareRelease.
 type releaseRows struct {
 	fakeRows
-	releases []firmwareRelease
+	releases []FirmwareRelease
 	n        int
 }
 
@@ -41,27 +41,32 @@ func (r *releaseRows) Next() bool { r.n++; return r.n <= len(r.releases) }
 
 func (r *releaseRows) Scan(dest ...any) error {
 	rel := r.releases[r.n-1]
-	*dest[0].(*string), *dest[1].(*string), *dest[2].(*[]string) = rel.version, rel.format, rel.fixes
+	for i, v := range []string{rel.Name, rel.Vendor, rel.Version, rel.Format, rel.Urgency, rel.DetailsURL} {
+		*dest[i].(*string) = v
+	}
+	*dest[6].(*[]string), *dest[7].(*int64), *dest[8].(*[]byte) = rel.FixesCVEs, rel.ReleasedAt, rel.requirements
 
 	return nil
 }
+
+var vendorRule = []byte(`{"any":[[{"kind":"firmware","of":"vendor-id","compare":"regex","version":"PCI:0x1028|PCI:0x1344"}]]}`)
 
 func TestMatchFirmware(t *testing.T) {
 	type fact = firmwareFact
 	for _, c := range []struct {
 		name               string
 		fw                 Firmware
-		releases           []firmwareRelease
+		releases           []FirmwareRelease
 		facts              []fact
 		matches, undecided []string
 		known              bool
 	}{
 		{name: "older than the fix, newer than nothing", fw: Firmware{Version: "1.2.0"},
-			releases: []firmwareRelease{{"1.3.0", "triplet", []string{"CVE-1"}}}, matches: []string{"CVE-1"}, known: true},
+			releases: []FirmwareRelease{{Version: "1.3.0", Format: "triplet", FixesCVEs: []string{"CVE-1"}}}, matches: []string{"CVE-1"}, known: true},
 		{name: "fixed in an earlier release and listed again later", fw: Firmware{Version: "1.3.0"},
-			releases: []firmwareRelease{{"1.3.0", "triplet", []string{"CVE-1"}}, {"1.4.0", "triplet", []string{"CVE-1"}}}, known: true},
+			releases: []FirmwareRelease{{Version: "1.3.0", Format: "triplet", FixesCVEs: []string{"CVE-1"}}, {Version: "1.4.0", Format: "triplet", FixesCVEs: []string{"CVE-1"}}}, known: true},
 		{name: "the vendor's release clears an advisory range", fw: Firmware{Version: "1.3.0"},
-			releases: []firmwareRelease{{"1.3.0", "triplet", []string{"CVE-1"}}},
+			releases: []FirmwareRelease{{Version: "1.3.0", Format: "triplet", FixesCVEs: []string{"CVE-1"}}},
 			facts:    []fact{{cve: "CVE-1", source: "nist-nvd", status: "affected", lessThan: "9"}}, known: true},
 		{name: "ranges", fw: Firmware{Version: "2.5"}, known: true, facts: []fact{
 			{cve: "CVE-in", status: "affected", version: "2.0", lessThan: "2.6"},
@@ -81,6 +86,20 @@ func TestMatchFirmware(t *testing.T) {
 		{name: "one source decides what another leaves open", fw: Firmware{Version: "2.5"}, known: true, facts: []fact{
 			{cve: "CVE-v", source: "variot"}, {cve: "CVE-v", source: "nist-nvd", status: "affected", lessThan: "3"},
 		}, matches: []string{"CVE-v"}},
+		{name: "LVFS and the vendor write the version differently", fw: Firmware{Version: "0.1.35", AdvisoryVersions: []string{"1.35", "R2FET55W"}},
+			releases: []FirmwareRelease{{Version: "0.1.36", Format: "triplet", FixesCVEs: []string{"CVE-1"}}},
+			facts: []fact{
+				{cve: "CVE-old", status: "affected", lessThan: "1.30"}, {cve: "CVE-new", status: "affected", lessThan: "1.40"},
+				{cve: "CVE-code", status: "affected", lessThan: "r2fet60w"},
+			}, matches: []string{"CVE-1", "CVE-new"}, undecided: []string{"CVE-code"}, known: true},
+		{name: "another vendor's release under the same GUID", fw: Firmware{Version: "1.0.0", VendorIDs: []string{"PCI:0x15B7"}},
+			releases: []FirmwareRelease{{Version: "2.0.0", Format: "triplet", FixesCVEs: []string{"CVE-1"}, requirements: vendorRule}}},
+		{name: "a release that may be another vendor's", fw: Firmware{Version: "1.0.0"},
+			releases:  []FirmwareRelease{{Version: "2.0.0", Format: "triplet", FixesCVEs: []string{"CVE-1"}, requirements: vendorRule}},
+			undecided: []string{"CVE-1"}, known: true},
+		{name: "a fix that may be another vendor's clears nothing", fw: Firmware{Version: "3.0.0"}, known: true,
+			releases: []FirmwareRelease{{Version: "2.0.0", Format: "triplet", FixesCVEs: []string{"CVE-1"}, requirements: vendorRule}},
+			facts:    []fact{{cve: "CVE-1", status: "affected", lessThan: "9"}}, matches: []string{"CVE-1"}},
 		{name: "hardware nobody names was not checked", fw: Firmware{Version: "2.5"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
