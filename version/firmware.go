@@ -1,0 +1,102 @@
+package version
+
+import (
+	"math/big"
+	"strings"
+)
+
+// CompareFirmware orders two firmware versions. format is the device's version
+// format as the LVFS catalogue names it ("triplet", "hex", "dell-bios", ...), or
+// "" when it is not known.
+//
+// ok is false when the two cannot be ordered with certainty: an empty version,
+// vendor codes that differ ("N3HET75W" and "N3HET76W" follow no public rule), or
+// two versions of a different shape. A caller must treat that as "not decided",
+// never as equal: a guess here is a false finding or a missed one.
+func CompareFirmware(format, a, b string) (cmp int, ok bool) {
+	a, b = cleanFirmware(a), cleanFirmware(b)
+	if a == "" || b == "" {
+		return 0, false
+	}
+	if a == b {
+		return 0, true
+	}
+	// "plain" is the vendor saying the text has no order.
+	if strings.EqualFold(format, "plain") {
+		return 0, false
+	}
+	if strings.EqualFold(format, "hex") || (strings.HasPrefix(a, "0x") && strings.HasPrefix(b, "0x")) {
+		x, okX := new(big.Int).SetString(strings.TrimPrefix(a, "0x"), 16)
+		y, okY := new(big.Int).SetString(strings.TrimPrefix(b, "0x"), 16)
+		if !okX || !okY {
+			return 0, false
+		}
+
+		return x.Cmp(y), true
+	}
+	return compareFirmwareParts(strings.Split(a, "."), strings.Split(b, "."))
+}
+
+// cleanFirmware is the comparable text: lower case, no "v" before a digit.
+func cleanFirmware(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if len(s) > 1 && s[0] == 'v' && s[1] >= '0' && s[1] <= '9' {
+		s = s[1:]
+	}
+
+	return s
+}
+
+// compareFirmwareParts orders dotted versions. A missing part counts as zero
+// only when every further part is a number.
+func compareFirmwareParts(a, b []string) (int, bool) {
+	for i := 0; i < max(len(a), len(b)); i++ {
+		x, y := "0", "0"
+		if i < len(a) {
+			x = a[i]
+		}
+		if i < len(b) {
+			y = b[i]
+		}
+		if x == y {
+			continue
+		}
+		numX, sufX, okX := firmwarePart(x)
+		numY, sufY, okY := firmwarePart(y)
+		if !okX || !okY {
+			return 0, false
+		}
+		if c := numX.Cmp(numY); c != 0 {
+			// Every later part has to be readable too: "1.2" against "1.3-beta".
+			return c, readableFirmware(a[min(i+1, len(a)):]) && readableFirmware(b[min(i+1, len(b)):])
+		}
+		// 2.50 and 2.50b: a letter follows the plain release.
+		return strings.Compare(sufX, sufY), true
+	}
+
+	return 0, true
+}
+
+func readableFirmware(parts []string) bool {
+	for _, p := range parts {
+		if _, _, ok := firmwarePart(p); !ok {
+			return false
+		}
+	}
+
+	return true
+}
+
+// firmwarePart reads digits with at most one letter after them.
+func firmwarePart(s string) (*big.Int, string, bool) {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 || len(s)-i > 1 || (len(s) > i && (s[i] < 'a' || s[i] > 'z')) {
+		return nil, "", false
+	}
+	n, ok := new(big.Int).SetString(s[:i], 10)
+
+	return n, s[i:], ok
+}
