@@ -1,9 +1,11 @@
 package version
 
 import (
+	"fmt"
 	"math/big"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -122,4 +124,51 @@ func firmwarePart(s string) (*big.Int, string, bool) {
 	n, ok := new(big.Int).SetString(s[:i], 10)
 
 	return n, s[i:], ok
+}
+
+// FormatRaw is the format of a version that is only known as the 32-bit number
+// the computer's UEFI reports (ESRT "fw_version"). How it is written depends on
+// the device, and only the vendor's release in the catalogue says which way.
+const FormatRaw = "uint32"
+
+// FirmwareText writes a raw version, a decimal number of 32 bits, in the LVFS
+// format. ok is false for a format that has no such rule.
+func FirmwareText(raw, format string) (text string, ok bool) {
+	n, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 32)
+	if err != nil {
+		return "", false
+	}
+	v := uint32(n)
+	bcd := func(b uint32) uint32 { return (b>>4&0xf)*10 + b&0xf }
+	a, b, c, d := v>>24, v>>16&0xff, v>>8&0xff, v&0xff
+	switch strings.ToLower(format) {
+	case "number":
+		return strconv.FormatUint(n, 10), true
+	case "hex":
+		return fmt.Sprintf("0x%08x", v), true
+	case "quad":
+		return fmt.Sprintf("%d.%d.%d.%d", a, b, c, d), true
+	case "triplet":
+		return fmt.Sprintf("%d.%d.%d", a, b, v&0xffff), true
+	case "pair":
+		return fmt.Sprintf("%d.%d", v>>16, v&0xffff), true
+	case "bcd":
+		return fmt.Sprintf("%d.%d.%d.%d", bcd(a), bcd(b), bcd(c), bcd(d)), true
+	case "intel-me":
+		return fmt.Sprintf("%d.%d.%d.%d", v>>29&0x7+11, a&0x1f, b, v&0xffff), true
+	case "intel-me2":
+		return fmt.Sprintf("%d.%d.%d.%d", v>>28, a&0xf, b, v&0xffff), true
+	case "intel-csme19":
+		return fmt.Sprintf("%d.%d.%d.%d", v>>29&0x7+19, a&0x1f, b, v&0xffff), true
+	case "surface-legacy":
+		return fmt.Sprintf("%d.%d.%d", v>>22&0x3ff, v>>10&0xfff, v&0x3ff), true
+	case "surface":
+		return fmt.Sprintf("%d.%d.%d", a, v>>8&0xffff, d), true
+	case "dell-bios":
+		return fmt.Sprintf("%d.%d.%d", b, c, d), true
+	case "dell-bios-msb":
+		return fmt.Sprintf("%d.%d.%d", a, b, c), true
+	}
+
+	return "", false
 }

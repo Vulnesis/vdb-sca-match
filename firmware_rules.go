@@ -120,6 +120,9 @@ func (r firmwareRule) meets(fw Firmware) answer {
 }
 
 func compareRule(format, have, compare, want string) answer {
+	if have == "" {
+		return unknown
+	}
 	switch compare {
 	case "regex":
 		re, err := regexp.Compile(want)
@@ -193,16 +196,16 @@ func NewestFirmware(ctx context.Context, q Querier, fw Firmware) (newest *Firmwa
 		return nil, false, err
 	}
 	for i, r := range releases {
-		if releaseFor(r.requirements, fw) != yes {
+		have := fw.as(r)
+		if releaseFor(r.requirements, have) != yes {
 			continue
 		}
-		format := fw.formatFor(r)
-		c, ok := version.CompareFirmware(format, r.Version, fw.Version)
+		c, ok := version.CompareFirmware(have.Format, r.Version, have.Version)
 		if !ok {
 			continue
 		}
 		if newest != nil {
-			if best, ok := version.CompareFirmware(format, r.Version, newest.Version); !ok || best <= 0 {
+			if best, ok := version.CompareFirmware(have.Format, r.Version, newest.Version); !ok || best <= 0 {
 				continue
 			}
 		}
@@ -212,10 +215,23 @@ func NewestFirmware(ctx context.Context, q Querier, fw Firmware) (newest *Firmwa
 	return newest, newer, nil
 }
 
-func (fw Firmware) formatFor(r FirmwareRelease) string {
-	if fw.Format != "" {
-		return fw.Format
+// as is the firmware with its version in the release's format, so that the two can
+// be compared. The version is "" when that is not certain: the two are known to be
+// in different formats, or a raw number would be written in another shape than the
+// release's own version.
+func (fw Firmware) as(r FirmwareRelease) Firmware {
+	switch {
+	case strings.EqualFold(fw.Format, version.FormatRaw):
+		text, ok := version.FirmwareText(fw.Version, r.Format)
+		if !ok || strings.Count(text, ".") != strings.Count(r.Version, ".") {
+			text = ""
+		}
+		fw.Version, fw.Format = text, r.Format
+	case fw.Format == "":
+		fw.Format = r.Format
+	case r.Format != "" && !strings.EqualFold(fw.Format, r.Format):
+		fw.Version = ""
 	}
 
-	return r.Format
+	return fw
 }

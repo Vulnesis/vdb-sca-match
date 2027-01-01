@@ -62,3 +62,28 @@ func TestBIOSVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestFirmwareText(t *testing.T) {
+	for _, c := range []struct{ raw, format, want string }{
+		{"65571", "triplet", "0.1.35"},
+		{"65571", "quad", "0.1.0.35"},
+		{"65571", "pair", "1.35"},
+		{"65571", "number", "65571"},
+		{"65571", "hex", "0x00010023"},
+		{"268505104", "bcd", "10.1.10.10"},
+		{"3222538143", "intel-me", "17.0.20.1951"},
+		{"2150566361", "intel-me2", "8.0.47.2521"},
+		{"75776", "dell-bios", "1.40.0"},
+		{"19398656", "dell-bios-msb", "1.40.0"},
+		{"51383559", "surface", "3.4109.7"},
+		{"65571", "plain", ""},
+		{"65571", "", ""},
+		{"4294967296", "quad", ""},
+		{"0.1.35", "triplet", ""},
+	} {
+		got, ok := FirmwareText(c.raw, c.format)
+		if got != c.want || ok != (c.want != "") {
+			t.Errorf("%s as %q: %q %t, want %q", c.raw, c.format, got, ok, c.want)
+		}
+	}
+}

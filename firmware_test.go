@@ -104,6 +104,11 @@ func TestMatchFirmware(t *testing.T) {
 		{name: "a fix that may be another vendor's clears nothing", fw: Firmware{Version: "3.0.0"}, known: true,
 			releases: []FirmwareRelease{{Version: "2.0.0", Format: "triplet", FixesCVEs: []string{"CVE-1"}, requirements: vendorRule}},
 			facts:    []fact{{cve: "CVE-1", status: "affected", lessThan: "9"}}, matches: []string{"CVE-1"}},
+		{name: "a raw number is not read by advisories", fw: Firmware{Version: "65571", Format: "uint32"}, known: true,
+			releases: []FirmwareRelease{{Version: "0.1.36", Format: "triplet", FixesCVEs: []string{"CVE-1"}}},
+			facts:    []fact{{cve: "CVE-2", status: "affected", lessThan: "99999"}}, matches: []string{"CVE-1"}, undecided: []string{"CVE-2"}},
+		{name: "a fix in another format decides nothing", fw: Firmware{Version: "3.0.0", Format: "quad"}, known: true,
+			releases: []FirmwareRelease{{Version: "2.0.0", Format: "triplet", FixesCVEs: []string{"CVE-1"}}}, undecided: []string{"CVE-1"}},
 		{name: "hardware nobody names was not checked", fw: Firmware{Version: "2.5"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

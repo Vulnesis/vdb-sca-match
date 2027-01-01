@@ -19,7 +19,8 @@ type Firmware struct {
 	// 1.35 or R2FET55W at Lenovo. Empty means that Version is the vendor's too.
 	// version.BIOSVersions reads them from the text a BIOS reports.
 	AdvisoryVersions []string
-	// Format is the LVFS version format, "" when not known.
+	// Format is the LVFS version format, "" when not known, or version.FormatRaw
+	// when Version is the number the computer's UEFI reports.
 	Format string
 	// GUIDs are the hardware identifiers LVFS lists releases under.
 	GUIDs []string
@@ -73,7 +74,7 @@ func MatchFirmware(ctx context.Context, q Querier, fw Firmware) (FirmwareResult,
 	if err != nil {
 		return res, fmt.Errorf("firmware advisories: %w", err)
 	}
-	releases = slices.DeleteFunc(releases, func(r FirmwareRelease) bool { return releaseFor(r.requirements, fw) == no })
+	releases = slices.DeleteFunc(releases, func(r FirmwareRelease) bool { return releaseFor(r.requirements, fw.as(r)) == no })
 	res.Known = len(releases) > 0 || len(facts) > 0
 
 	// The vendor's own word comes first: it clears a CVE too.
@@ -144,9 +145,9 @@ func decideByReleases(fw Firmware, releases []FirmwareRelease, found map[string]
 	}
 	by := map[string]*state{}
 	for _, r := range releases {
-		format := fw.formatFor(r)
-		cmp, ok := version.CompareFirmware(format, fw.Version, r.Version)
-		ok = ok && releaseFor(r.requirements, fw) == yes
+		have := fw.as(r)
+		cmp, ok := version.CompareFirmware(have.Format, have.Version, r.Version)
+		ok = ok && releaseFor(r.requirements, have) == yes
 		for _, id := range r.FixesCVEs {
 			id = strings.ToUpper(strings.TrimSpace(id))
 			if id == "" {
@@ -165,7 +166,7 @@ func decideByReleases(fw Firmware, releases []FirmwareRelease, found map[string]
 			case s.first == "":
 				s.first = r.Version
 			default:
-				if c, ok := version.CompareFirmware(format, r.Version, s.first); ok && c < 0 {
+				if c, ok := version.CompareFirmware(have.Format, r.Version, s.first); ok && c < 0 {
 					s.first = r.Version
 				}
 			}
@@ -251,6 +252,10 @@ func firmwareSpellings(names []FirmwareName) (vendors, products []string) {
 func (f firmwareFact) affects(fw Firmware) (affected bool, rng string, decided bool) {
 	spellings, format := fw.AdvisoryVersions, ""
 	if len(spellings) == 0 {
+		// An advisory never writes the raw number, and "35" is below "1.40".
+		if strings.EqualFold(fw.Format, version.FormatRaw) {
+			return false, "", false
+		}
 		spellings, format = []string{fw.Version}, fw.Format
 	}
 	for _, v := range spellings {

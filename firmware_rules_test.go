@@ -61,6 +61,12 @@ func TestNewestFirmware(t *testing.T) {
 		{"vendor not known", Firmware{Version: "1.0.0"}, []FirmwareRelease{rel("2.0.0", vendorRule)}, "", false},
 		{"its vendor's", Firmware{Version: "1.0.0", VendorIDs: dell}, []FirmwareRelease{rel("2.0.0", vendorRule)}, "2.0.0", true},
 		{"no order", Firmware{Version: "51730A10"}, []FirmwareRelease{{Version: "51730A20", Format: "plain"}}, "", false},
+		// A ThinkPad's BIOS 1.35 in the UEFI's own table.
+		{"raw number, older", Firmware{Version: "65571", Format: "uint32"}, []FirmwareRelease{rel("0.1.36", nil), rel("0.1.40", nil)}, "0.1.40", true},
+		{"raw number, up to date", Firmware{Version: "65571", Format: "uint32"}, []FirmwareRelease{rel("0.1.35", nil)}, "0.1.35", false},
+		{"raw number in another shape", Firmware{Version: "75776", Format: "uint32"}, []FirmwareRelease{{Version: "1.41.0", Format: "quad"}}, "", false},
+		{"raw number, format not known", Firmware{Version: "75776", Format: "uint32"}, []FirmwareRelease{{Version: "1.41.0"}}, "", false},
+		{"two formats", Firmware{Version: "1.2.0", Format: "quad"}, []FirmwareRelease{rel("1.3.0", nil)}, "", false},
 		{"no version", Firmware{}, []FirmwareRelease{rel("2.0.0", nil)}, "", false},
 	} {
 		c.fw.GUIDs = []string{"a"}
