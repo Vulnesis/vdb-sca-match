@@ -405,11 +405,6 @@ func (e *Engine) settleArchived(ctx context.Context, db Beginner, orgID string, 
 		return res, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	on, err := archiveEnabled(ctx, tx, orgID)
-	if err != nil {
-		return res, fmt.Errorf("setting: %w", err)
-	}
-
 	rows, err := tx.Query(ctx, `SELECT `+archivedFindingCols+archivedFindingFrom+`
 		WHERE f."orgId" = $1 AND f.uuid = ANY($2) AND `+findingRepo+` LIKE '%/%'
 		  AND (`+archivedRow+` OR (`+undecidedRow+` AND `+archivableFinding+`))
@@ -420,6 +415,13 @@ func (e *Engine) settleArchived(ctx context.Context, db Beginner, orgID string, 
 	findings, err := scanArchived(rows)
 	if err != nil {
 		return res, fmt.Errorf("load findings: %w", err)
+	}
+	if len(findings) == 0 {
+		return res, tx.Commit(ctx)
+	}
+	on, err := archiveEnabled(ctx, tx, orgID)
+	if err != nil {
+		return res, fmt.Errorf("setting: %w", err)
 	}
 	if err := hostsFromOtherRuns(ctx, tx, orgID, findings); err != nil {
 		return res, fmt.Errorf("hosts: %w", err)
