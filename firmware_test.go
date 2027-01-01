@@ -12,6 +12,7 @@ import (
 type firmwareQuerier struct {
 	releases []FirmwareRelease
 	facts    []firmwareFact
+	linked   [][]any
 	asked    [][]any
 }
 
@@ -19,6 +20,9 @@ func (q *firmwareQuerier) Query(_ context.Context, sql string, args ...any) (pgx
 	q.asked = append(q.asked, args)
 	if strings.Contains(sql, `FROM "FirmwareRelease"`) {
 		return &releaseRows{releases: q.releases}, nil
+	}
+	if strings.Contains(sql, `FROM "FirmwareProduct"`) {
+		return &fakeRows{rows: q.linked}, nil
 	}
 	rows := &fakeRows{}
 	for _, f := range q.facts {
@@ -163,4 +167,18 @@ func equalStrings(a, b []string) bool {
 	}
 
 	return true
+}
+
+// The product names linked to a GUID are asked for beside the device's own.
+func TestMatchFirmwareUsesLinkedProducts(t *testing.T) {
+	q := &firmwareQuerier{linked: [][]any{{"dell", "precision_5510_firmware"}}}
+	if _, err := MatchFirmware(context.Background(), q, Firmware{Version: "1", GUIDs: []string{"a"}, Products: []FirmwareName{{"Dell", "XPS 15 9550"}}}); err != nil {
+		t.Fatal(err)
+	}
+	products := strings.Join(q.asked[len(q.asked)-1][1].([]string), " ")
+	for _, want := range []string{"precision_5510_firmware", "xps_15_9550_firmware"} {
+		if !strings.Contains(products, want) {
+			t.Errorf("%s was not asked for: %s", want, products)
+		}
+	}
 }

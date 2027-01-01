@@ -28,7 +28,8 @@ type Firmware struct {
 	VendorIDs   []string
 	HardwareIDs []string
 	Branch      string
-	// Products are the names advisories use for this hardware.
+	// Products are the names advisories use for this hardware, beside those that
+	// are linked to its GUIDs in the database.
 	Products []FirmwareName
 }
 
@@ -64,7 +65,11 @@ func MatchFirmware(ctx context.Context, q Querier, fw Firmware) (FirmwareResult,
 	if err != nil {
 		return res, fmt.Errorf("firmware releases: %w", err)
 	}
-	facts, err := firmwareFacts(ctx, q, fw.Products)
+	linked, err := firmwareProducts(ctx, q, fw.GUIDs)
+	if err != nil {
+		return res, fmt.Errorf("firmware products: %w", err)
+	}
+	facts, err := firmwareFacts(ctx, q, slices.Concat(fw.Products, linked))
 	if err != nil {
 		return res, fmt.Errorf("firmware advisories: %w", err)
 	}
