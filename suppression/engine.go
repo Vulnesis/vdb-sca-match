@@ -130,6 +130,11 @@ type Result struct {
 	// evaluated. That rule covered nothing in this call; every other rule
 	// applied as usual. Callers log it.
 	ConditionError error
+	// Archive is what the archived repository rule changed (archived.go).
+	Archive ArchiveResult
+	// ArchiveError is set when that rule could not run. It changed nothing;
+	// the suppression rules applied as usual. Apply logs it.
+	ArchiveError error
 }
 
 // MintedVEX is one VEX document the engine wrote.

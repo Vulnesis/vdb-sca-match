@@ -109,51 +109,13 @@ func (e *Engine) mint(ctx context.Context, tx pgx.Tx, orgID string, apps []Appli
 			return out, fmt.Errorf("build VEX for rule %s: %w", k.rule, err)
 		}
 
-		m := MintedVEX{OpenVexUuid: uuid.NewString(), Grounded: grounded}
-		if grounded {
-			m.ScannerRunUuid, m.Repository, m.GitCommit = g.ScannerRun, g.Repo, g.Commit
-		}
-		docID := "urn:vulnetix:suppression:" + k.rule + ":" + m.OpenVexUuid
-
-		if e.Putter != nil {
-			s3key := fmt.Sprintf("%s/vex/suppression-%s.cdx.json", orgID, m.OpenVexUuid)
-			sum := sha256.Sum256(doc)
-			hash := hex.EncodeToString(sum[:])
-			if err := e.Putter.PutWithMetadata(ctx, s3key, doc, "application/vnd.cyclonedx+json", map[string]string{
-				"orgUuid": orgID, "sha256": hash, "uploadedAt": fmt.Sprint(now),
-				"originalFileName": "suppression-" + m.OpenVexUuid + ".cdx.json",
-			}); err != nil {
-				return out, fmt.Errorf("store VEX: %w", err)
-			}
-			meta, _ := json.Marshal(map[string]any{
-				"source": "suppression-engine", "suppressionUuid": k.rule, "grounded": grounded,
-				"actorKind": actor.Kind, "actorLabel": firstNonEmpty(actor.Label, actor.ID),
-			})
-			m.ArtifactUuid = uuid.NewString()
-			if _, err := tx.Exec(ctx, `INSERT INTO "Artifact" (uuid, type, date, "bomFormat", "r2Bucket", "r2Key", "fileSize", "contentType",
-					checksum, "uploadSource", "uploadMethod", "uploadedAt", "accessCount", "scannerRunUuid", "customMetadata")
-				VALUES ($1, 'vex', $2, 'CycloneDX', $3, $4, $5, 'application/vnd.cyclonedx+json', $6, 'vulnetix', 'suppression-engine', $2, 0, $7, $8)`,
-				m.ArtifactUuid, now, nz(e.Bucket), s3key, len(doc), hash, nz(m.ScannerRunUuid), string(meta)); err != nil {
-				return out, fmt.Errorf("insert artifact: %w", err)
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO "Link" (url, "contentType", "artifactUuid") VALUES ($1, 'PLAIN_JSON', $2)`,
-				"/"+s3key, m.ArtifactUuid); err != nil {
-				return out, fmt.Errorf("insert link: %w", err)
-			}
-		} else {
-			m.Grounded = false
-		}
-
-		if _, err := tx.Exec(ctx, `INSERT INTO "OpenVex" (uuid, "orgId", context, "documentId", author, "authorRole", timestamp, "lastUpdated",
-				version, tooling, "documentJSON", "createdAt", "sourceFormat", "artifactUuid", "scannerRunUuid", "gitCommit",
-				"repositoryFullName", grounded, "mintedBySuppressionUuid", "ingestedAt",
-				"actorKind", "actorId", "actorLabel", "actorEmail", "actorVerified", "provenanceJSON")
-			VALUES ($1, $2, 'https://cyclonedx.org/schema/bom-1.6.schema.json', $3, $4, 'tool', $5, $5, 1, 'vulnetix-suppression', $6, $5,
-				'cyclonedx', $7, $8, $9, $10, $11, $12, $5, $13, $14, $15, $16, $17, $18)`,
-			m.OpenVexUuid, orgID, docID, firstNonEmpty(actor.Label, actor.ID, "Vulnesis"), now, string(doc),
-			nz(m.ArtifactUuid), nz(m.ScannerRunUuid), nz(m.GitCommit), nz(m.Repository), m.Grounded, k.rule,
-			nz(actor.Kind), nz(actor.ID), nz(actor.Label), nz(actor.Email), actor.Verified, nz(actor.JSON)); err != nil {
-			return out, fmt.Errorf("insert OpenVex: %w", err)
+		m, err := e.storeVEX(ctx, tx, vexToStore{
+			OrgID: orgID, Doc: doc, File: "suppression", Rule: k.rule,
+			Tooling: "vulnetix-suppression", Grounding: g, Grounded: grounded,
+			Meta: map[string]any{"source": "suppression-engine", "suppressionUuid": k.rule},
+		}, actor, now)
+		if err != nil {
+			return out, err
 		}
 		ids := make([]string, 0, len(group))
 		for _, a := range group {
@@ -172,6 +134,74 @@ func (e *Engine) mint(ctx context.Context, tx pgx.Tx, orgID string, apps []Appli
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// vexToStore is a minted CycloneDX document on its way to the store.
+type vexToStore struct {
+	OrgID string
+	Doc   []byte
+	// File starts the name of the stored file.
+	File string
+	// Rule is the suppression it was minted for, if any. DocumentID is made from
+	// it when empty.
+	Rule       string
+	DocumentID string
+	Tooling    string
+	Grounding  grounding
+	Grounded   bool
+	// Repository is used when the document is not grounded.
+	Repository string
+	Meta       map[string]any
+}
+
+// storeVEX puts the document in the store, when there is one, and writes its
+// Artifact, Link and OpenVex rows.
+func (e *Engine) storeVEX(ctx context.Context, tx pgx.Tx, v vexToStore, actor actorColumns, now int64) (MintedVEX, error) {
+	m := MintedVEX{OpenVexUuid: uuid.NewString(), Grounded: v.Grounded, Repository: v.Repository}
+	if v.Grounded {
+		m.ScannerRunUuid, m.Repository, m.GitCommit = v.Grounding.ScannerRun, v.Grounding.Repo, v.Grounding.Commit
+	}
+	docID := firstNonEmpty(v.DocumentID, "urn:vulnetix:suppression:"+v.Rule+":"+m.OpenVexUuid)
+
+	if e.Putter != nil {
+		name := v.File + "-" + m.OpenVexUuid + ".cdx.json"
+		s3key := v.OrgID + "/vex/" + name
+		sum := sha256.Sum256(v.Doc)
+		hash := hex.EncodeToString(sum[:])
+		if err := e.Putter.PutWithMetadata(ctx, s3key, v.Doc, "application/vnd.cyclonedx+json", map[string]string{
+			"orgUuid": v.OrgID, "sha256": hash, "uploadedAt": fmt.Sprint(now), "originalFileName": name,
+		}); err != nil {
+			return m, fmt.Errorf("store VEX: %w", err)
+		}
+		v.Meta["grounded"], v.Meta["actorKind"], v.Meta["actorLabel"] = v.Grounded, actor.Kind, firstNonEmpty(actor.Label, actor.ID)
+		meta, _ := json.Marshal(v.Meta)
+		m.ArtifactUuid = uuid.NewString()
+		if _, err := tx.Exec(ctx, `INSERT INTO "Artifact" (uuid, type, date, "bomFormat", "r2Bucket", "r2Key", "fileSize", "contentType",
+				checksum, "uploadSource", "uploadMethod", "uploadedAt", "accessCount", "scannerRunUuid", "customMetadata")
+			VALUES ($1, 'vex', $2, 'CycloneDX', $3, $4, $5, 'application/vnd.cyclonedx+json', $6, 'vulnetix', 'suppression-engine', $2, 0, $7, $8)`,
+			m.ArtifactUuid, now, nz(e.Bucket), s3key, len(v.Doc), hash, nz(m.ScannerRunUuid), string(meta)); err != nil {
+			return m, fmt.Errorf("insert artifact: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO "Link" (url, "contentType", "artifactUuid") VALUES ($1, 'PLAIN_JSON', $2)`,
+			"/"+s3key, m.ArtifactUuid); err != nil {
+			return m, fmt.Errorf("insert link: %w", err)
+		}
+	} else {
+		m.Grounded = false
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO "OpenVex" (uuid, "orgId", context, "documentId", author, "authorRole", timestamp, "lastUpdated",
+			version, tooling, "documentJSON", "createdAt", "sourceFormat", "artifactUuid", "scannerRunUuid", "gitCommit",
+			"repositoryFullName", grounded, "mintedBySuppressionUuid", "ingestedAt",
+			"actorKind", "actorId", "actorLabel", "actorEmail", "actorVerified", "provenanceJSON")
+		VALUES ($1, $2, 'https://cyclonedx.org/schema/bom-1.6.schema.json', $3, $4, 'tool', $5, $5, 1, $19, $6, $5,
+			'cyclonedx', $7, $8, $9, $10, $11, $12, $5, $13, $14, $15, $16, $17, $18)`,
+		m.OpenVexUuid, v.OrgID, docID, firstNonEmpty(actor.Label, actor.ID, "Vulnesis"), now, string(v.Doc),
+		nz(m.ArtifactUuid), nz(m.ScannerRunUuid), nz(m.GitCommit), nz(m.Repository), m.Grounded, nz(v.Rule),
+		nz(actor.Kind), nz(actor.ID), nz(actor.Label), nz(actor.Email), actor.Verified, nz(actor.JSON), v.Tooling); err != nil {
+		return m, fmt.Errorf("insert OpenVex: %w", err)
+	}
+	return m, nil
 }
 
 func groundedWord(m MintedVEX) string {

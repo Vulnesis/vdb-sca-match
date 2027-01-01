@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/google/uuid"
@@ -151,7 +152,8 @@ func matches(r ruleRow, f findingRow) bool {
 // Apply evaluates the org's live rules against the findings in scope, records
 // an application for each match, writes Triage "suppressed" where it changed,
 // updates the run's IngestionSnapshot.suppressed count and mints a VEX for the
-// new applications.
+// new applications. It then resolves the findings of archived repositories
+// (archived.go), which covers every service that writes a Finding.
 func (e *Engine) Apply(ctx context.Context, db Beginner, s Scope) (Result, error) {
 	if s.OrgID == "" {
 		return Result{}, fmt.Errorf("suppression.Apply: no org")
@@ -182,6 +184,17 @@ func (e *Engine) Apply(ctx context.Context, db Beginner, s Scope) (Result, error
 		if err := updateSnapshotCount(ctx, tx, s.OrgID, s.ScannerRunUuid); err != nil {
 			return Result{}, fmt.Errorf("snapshot count: %w", err)
 		}
+	}
+	// In a savepoint of its own: when it fails (the setting's column is not there
+	// yet, a statement timeout) the rules above still stand.
+	uuids := make([]string, 0, len(findings))
+	for _, f := range findings {
+		uuids = append(uuids, f.UUID)
+	}
+	res.Archive, res.ArchiveError = e.settleArchived(ctx, tx, s.OrgID, uuids, s.Actor)
+	if a := res.Archive; res.ArchiveError != nil || a.MintError != nil || a.Resolved+a.Reopened > 0 {
+		log.Printf("[suppression] archived repositories site=%s org=%s run=%s resolved=%d reopened=%d minted=%d mintError=%v error=%v",
+			s.CallSite, s.OrgID, s.ScannerRunUuid, a.Resolved, a.Reopened, len(a.Minted), a.MintError, res.ArchiveError)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Result{}, err

@@ -75,6 +75,27 @@ run's `scannerRunUuid`, which the TEA projection picks up. An ungrounded VEX is 
 `OpenVex.grounded = false` and never reaches TEA; publish it by hand with
 `vulnesis tea publish`.
 
+## Archived repositories (`archived.go`)
+
+`Apply` also settles the findings of an archived repository, so every service that writes
+findings does it without code of its own. `ReconcileArchivedRepository` and
+`ReconcileArchived` do the same for findings that are already stored.
+
+- **Archived** is what the organisation's forge connection says. Without a connection that
+  reaches the repository, the public `GitHubRepository` row counts. An on-prem database has no
+  connection tables, and only the public row counts there.
+- **Resolved** are findings nobody decided on. Secrets, hardcoded credentials (CWE-259, 321,
+  798), cloud and attack surface findings stay open.
+- **The sentinel** is a newest Triage row with `analysisState = 'resolved'`,
+  `analysisJustification = 'repository_archived'`, automated, with no member and no
+  `disappearedAt`. Only a finding with that row is opened again, to the newest earlier state.
+  Code that changes such a row must change the state, the justification or the member.
+- The Triage row says `resolved`, which every list treats as closed. `resolved_with_pedigree`
+  is in the CycloneDX VEX document only. Reading that document back makes no rule.
+- `VdbOrganization.resolveArchivedRepos` turns it off. Tenants that share one `saasOrgId` all
+  have to have it on.
+- The work is in its own savepoint. An error is in `ArchiveError` and never fails the ingest.
+
 ## Tests
 
 ```sh

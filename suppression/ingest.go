@@ -175,7 +175,10 @@ func (e *Engine) Ingest(ctx context.Context, db Beginner, in IngestInput) (Inges
 			nz(clip(s.ImpactStatement, 4000)), nz(clip(s.ActionStatement, 4000)), string(d.Kind), nz(string(d.Basis)), string(raw), nz(linked)); err != nil {
 			return res, fmt.Errorf("insert statement: %w", err)
 		}
-		if s.VulnID == "" {
+		if s.VulnID == "" || IsArchiveStatement(s) {
+			// Our own statement about an archived repository. Read as a claim
+			// that the finding is fixed, it would keep the finding resolved
+			// after the repository is unarchived.
 			continue
 		}
 		if linked != "" {
